@@ -107,9 +107,11 @@ export async function openDocumentEvaluation(req, res) {
 export async function saveDocumentScores(req, res) {
   const teacher = await teacherService.getTeacherByUser(req.user.id);
   if (req.body.scores !== undefined && !Array.isArray(req.body.scores)) throw new HttpError(400, "'scores' deve ser lista.");
-  const ctx = await assessment.saveDocumentScores(teacher, req.params.id, { scores: req.body.scores, feedback: req.body.feedback });
-  await recordAudit({ actorUserId: req.user.id, action: "SAVE_DOCUMENT_SCORES", entity: "Submission", entityId: req.params.id });
-  return ok(res, ctx, "Notas dos documentos salvas (nota do grupo).");
+  const ctx = await assessment.saveDocumentScores(teacher, req.params.id, {
+    scores: req.body.scores, feedback: req.body.feedback, justification: req.body.justification
+  });
+  await recordAudit({ actorUserId: req.user.id, action: "SAVE_DOCUMENT_SCORES", entity: "Submission", entityId: req.params.id, details: { teacherId: teacher.id } });
+  return ok(res, ctx, "Sua avaliação dos documentos foi salva.");
 }
 
 // Visão por grupos: atividades (documentos) com critérios, grupos e integrantes.

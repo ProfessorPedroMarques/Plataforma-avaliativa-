@@ -1,7 +1,7 @@
 import prisma from "../config/database.js";
 import { HttpError } from "../utils/http.js";
 import { getCourse } from "./courseService.js";
-import { activePresentationCriteria } from "./gradeService.js";
+import { activePresentationCriteria, refreshActivityResults } from "./gradeService.js";
 
 // =====================================================================
 // ATIVIDADES (ADMIN)
@@ -187,6 +187,8 @@ export async function updateActivity(id, input) {
     if (Object.keys(data).length) await tx.activity.update({ where: { id }, data });
     if (wantsTeachers) await writeEvaluators(tx, id, docIds, presIds);
   });
+  // Mudou quem avalia: muda quando a nota fica "pronta" (todos os professores concluíram).
+  if (wantsTeachers) await refreshActivityResults(prisma, id);
   return getActivity(id);
 }
 

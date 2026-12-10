@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import prisma from "../config/database.js";
 import { HttpError } from "../utils/http.js";
 import { getCourse, enrollInCourse } from "./courseService.js";
+import { toScale10 } from "../utils/rubricCalculation.js";
 
 function normalizeEmail(email) { return String(email).toLowerCase().trim(); }
 
@@ -187,7 +188,7 @@ export async function overview() {
     ]);
     const results = evaluation ? await prisma.evaluationResult.findMany({
       where: { evaluationId: evaluation.id },
-      select: { status: true, finalizedAt: true, score: true, groupId: true, studentId: true,
+      select: { status: true, finalizedAt: true, score: true, maxScore: true, groupId: true, studentId: true,
         _count: { select: { criterionScores: { where: { criterion: { scope: { not: "INDIVIDUAL" } } } } } } }
     }) : [];
     const published = results.filter(r => r.status === "PUBLISHED" || r.status === "REVISED");
@@ -199,7 +200,8 @@ export async function overview() {
       students: studentIds.length, presentationsEvaluated: presDone.length,
       ready: results.filter(r => r.status === "DRAFT" && r.finalizedAt).length,
       published: published.length,
-      average: published.length ? Number((published.reduce((s, r) => s + Number(r.score || 0), 0) / published.length).toFixed(2)) : null,
+      // Média das notas publicadas na escala de 0 a 10.
+      average: published.length ? Number((published.reduce((s, r) => s + (toScale10(r.score, r.maxScore) ?? 0), 0) / published.length).toFixed(2)) : null,
       documentTeachers: a.evaluators.filter(e => e.documents).length,
       presentationTeachers: a.evaluators.filter(e => e.presentation).length
     });

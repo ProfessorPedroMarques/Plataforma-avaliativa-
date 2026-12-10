@@ -9,7 +9,7 @@ import { HttpError } from "../utils/http.js";
 import { allowedActivityIds } from "./teacherService.js";
 import { getOrCreateEvaluation } from "./evaluationService.js";
 import { activePresentationCriteria, scoreEvaluation, presentationOf, refreshResult } from "./gradeService.js";
-import { calculatePresentation } from "../utils/rubricCalculation.js";
+import { calculatePresentation, toScale10 } from "../utils/rubricCalculation.js";
 
 const isEmpty = v => v === null || v === undefined || v === "";
 const key = t => String(t).trim().toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[̀-ͯ]/g, "");
@@ -190,6 +190,7 @@ export async function teacherProjects(teacher) {
         groupScore: r?._count?.criterionScores ? Number(r.groupScore ?? 0) : null,
         presentationScore: r?.presentationScore !== null && r?.presentationScore !== undefined ? Number(r.presentationScore) : null,
         finalScore: r?.score !== null && r?.score !== undefined ? Number(r.score) : null,
+        grade10: r?.score !== null && r?.score !== undefined ? toScale10(r.score, r.maxScore) : null,
         state: stateOf(r)
       };
     };
@@ -238,6 +239,7 @@ export async function openStudent(teacher, activityId, studentId) {
     presentationScore: pres.score, presentationComplete: pres.complete,
     groupScore: result?._count?.criterionScores ? Number(result.groupScore ?? 0) : null,
     finalScore: result?.score !== null && result?.score !== undefined ? Number(result.score) : null,
+    grade10: result?.score !== null && result?.score !== undefined ? toScale10(result.score, result.maxScore) : null,
     state: stateOf(result)
   };
 }

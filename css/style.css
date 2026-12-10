@@ -405,3 +405,19 @@ label.check { margin: 0; font-weight: 400; color: var(--text); }
   .sheet.stack .pin { max-width: 140px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Painel do aluno: nota de cada professor + média geral (0 a 10) */
+.tg-table td.g10 { font-weight: 600; color: var(--purple-700); font-size: 15px; }
+.tg-table tr.tg-avg td { background: var(--purple-700); color: #fff; border-bottom: 0; font-weight: 600; }
+.tg-table tr.tg-avg td.g10 { color: var(--yellow-500); font-size: 18px; }
+.tg-table tbody tr.tg-avg:hover td { background: var(--purple-700); }
+.g10-hero { display: flex; align-items: center; gap: 14px; background: var(--purple-700); color: #fff; border-radius: var(--radius-lg); padding: 14px 18px; margin: 10px 0 4px; }
+.g10-hero .v { font-size: 34px; font-weight: 700; color: var(--yellow-500); line-height: 1; font-variant-numeric: tabular-nums; }
+.g10-hero .v small { font-size: 15px; color: var(--purple-300); font-weight: 500; }
+.g10-hero .l { font-size: 13px; color: var(--purple-100); }
+.g10-hero .l b { display: block; color: #fff; font-size: 15px; }
+.tg-card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 14px; margin-top: 12px; background: var(--surface); }
+.tg-card .tg-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.tg-card .tg-head b { font-size: 15px; color: var(--purple-800); }
+.tg-card .tg-grade { font-weight: 700; color: var(--purple-700); font-size: 18px; font-variant-numeric: tabular-nums; }
+.tg-comment { background: var(--gray-50); border-radius: var(--radius); padding: 8px 10px; margin-top: 8px; font-size: 14px; white-space: pre-line; }
