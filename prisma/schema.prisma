@@ -143,10 +143,11 @@ model Teacher {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  assignments ClassSubject[]
-  activities  Activity[]     @relation("ActivityTeacher")
-  evaluatorOf ActivityEvaluator[]
+  assignments             ClassSubject[]
+  activities              Activity[]               @relation("ActivityTeacher")
+  evaluatorOf             ActivityEvaluator[]
   presentationEvaluations PresentationEvaluation[]
+  documentEvaluations     DocumentEvaluation[]
 
   @@map("teachers")
 }
@@ -165,7 +166,7 @@ model Student {
   enrollments      Enrollment[]
   groupMemberships GroupMember[]
 
-  individualResults        EvaluationResult[]  @relation("StudentResults")
+  individualResults        EvaluationResult[]       @relation("StudentResults")
   presentationEvaluations  PresentationEvaluation[]
   evaluationParticipations EvaluationStudent[]
   submissions              Submission[]
@@ -390,10 +391,11 @@ model Activity {
   rubricVersion RubricVersion? @relation(fields: [rubricVersionId], references: [id], onDelete: SetNull)
   creator       User           @relation("ActivityCreator", fields: [createdById], references: [id], onDelete: Restrict)
 
-  submissions Submission[]
-  evaluations Evaluation[]
-  evaluators  ActivityEvaluator[]
+  submissions             Submission[]
+  evaluations             Evaluation[]
+  evaluators              ActivityEvaluator[]
   presentationEvaluations PresentationEvaluation[]
+  documentEvaluations     DocumentEvaluation[]
 
   @@index([classId])
   @@index([teacherId])
@@ -403,9 +405,9 @@ model Activity {
 
 // Professores avaliadores vinculados a uma atividade (uma atividade pode ter vários).
 model ActivityEvaluator {
-  id         String @id @default(uuid())
-  activityId String
-  teacherId  String
+  id           String  @id @default(uuid())
+  activityId   String
+  teacherId    String
   // Papéis do professor nesta atividade: avalia os documentos e/ou a apresentação.
   documents    Boolean @default(true)
   presentation Boolean @default(true)
@@ -448,6 +450,8 @@ model Submission {
   notes    SubmissionNote[]
   results  EvaluationResult[]
 
+  documentEvaluations DocumentEvaluation[]
+
   @@unique([activityId, studentId])
   @@unique([activityId, groupId])
   @@index([activityId])
@@ -473,8 +477,8 @@ model SubmissionVersion {
 }
 
 model SubmissionFile {
-  id         String @id @default(uuid())
-  versionId  String
+  id        String @id @default(uuid())
+  versionId String
 
   originalName String
   storedName   String @unique
@@ -483,7 +487,7 @@ model SubmissionFile {
 
   createdAt DateTime @default(now())
 
-  version SubmissionVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  version SubmissionVersion      @relation(fields: [versionId], references: [id], onDelete: Cascade)
   content SubmissionFileContent?
 
   @@index([versionId])
@@ -578,12 +582,12 @@ model RubricVersion {
 }
 
 model Criterion {
-  id              String  @id @default(uuid())
+  id              String         @id @default(uuid())
   rubricVersionId String
   title           String
   description     String?
-  weight          Decimal @default(1) @db.Decimal(8, 2)
-  maxPoints       Decimal @default(10) @db.Decimal(8, 2)
+  weight          Decimal        @default(1) @db.Decimal(8, 2)
+  maxPoints       Decimal        @default(10) @db.Decimal(8, 2)
   position        Int
   required        Boolean        @default(true)
   active          Boolean        @default(true)
@@ -592,7 +596,8 @@ model Criterion {
 
   rubricVersion RubricVersion @relation(fields: [rubricVersionId], references: [id], onDelete: Restrict)
 
-  scores CriterionScore[]
+  scores         CriterionScore[]
+  documentScores DocumentScore[]
 
   @@unique([rubricVersionId, position])
   @@index([rubricVersionId])
@@ -895,4 +900,54 @@ model PresentationScore {
 
   @@unique([evaluationId, criterionId])
   @@map("presentation_scores")
+}
+
+// ======================================================
+// AVALIAÇÃO DOS DOCUMENTOS POR PROFESSOR
+// ======================================================
+
+// Avaliação dos DOCUMENTOS de uma entrega (grupo ou aluno) feita por UM professor.
+// Cada professor avaliador tem a sua; a nota do grupo é a MÉDIA das avaliações.
+// (As notas por critério em criterion_scores passam a guardar essa média.)
+model DocumentEvaluation {
+  id           String @id @default(uuid())
+  activityId   String
+  submissionId String
+  teacherId    String
+
+  feedback String?
+  score    Decimal? @db.Decimal(8, 2)
+  maxScore Decimal? @db.Decimal(8, 2)
+  complete Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  activity   Activity   @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  teacher    Teacher    @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+
+  scores DocumentScore[]
+
+  @@unique([submissionId, teacherId])
+  @@index([activityId])
+  @@map("document_evaluations")
+}
+
+// Nota de um critério de documento dentro da avaliação de UM professor.
+model DocumentScore {
+  id           String  @id @default(uuid())
+  evaluationId String
+  criterionId  String
+  score        Decimal @db.Decimal(8, 2)
+  comment      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  evaluation DocumentEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  criterion  Criterion          @relation(fields: [criterionId], references: [id], onDelete: Restrict)
+
+  @@unique([evaluationId, criterionId])
+  @@map("document_scores")
 }

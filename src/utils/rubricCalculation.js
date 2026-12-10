@@ -117,3 +117,19 @@ export function averagePresentation(evaluations) {
   const avg = base.reduce((s, e) => s + toNumber(e.score), 0) / base.length;
   return { score: Number(avg.toFixed(2)), complete: done.length > 0, count: done.length };
 }
+
+// =====================================================================
+// ESCALA 0 A 10
+// ---------------------------------------------------------------------
+// Os pontos continuam sendo somados como acima; para o aluno a nota é
+// convertida para 0 a 10:   nota10 = pontos ÷ pontos_máximos × 10
+//
+// • Nota de UM professor  = (documentos + apresentação dele) ÷ (máx. das partes que ele avaliou) × 10
+// • MÉDIA GERAL do aluno  = (média dos documentos + média da apresentação) ÷ (máx. total) × 10
+//   (quando todos os professores avaliam as duas partes, é a média das notas dos professores)
+// =====================================================================
+export function toScale10(score, max) {
+  const m = toNumber(max);
+  if (m <= 0) return null;
+  return round2(Math.min(10, Math.max(0, (toNumber(score) / m) * 10)));
+}

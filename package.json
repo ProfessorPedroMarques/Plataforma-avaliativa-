@@ -10,7 +10,8 @@
     "prisma:migrate": "prisma migrate dev",
     "admin:create": "node src/scripts/createAdmin.js",
     "files:to-db": "node src/scripts/filesToDatabase.js",
-    "build:render": "prisma generate && prisma migrate deploy && node src/scripts/createAdmin.js"
+    "build:render": "prisma generate && prisma migrate deploy && node src/scripts/createAdmin.js && node src/scripts/refreshGrades.js",
+    "grades:refresh": "node src/scripts/refreshGrades.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",

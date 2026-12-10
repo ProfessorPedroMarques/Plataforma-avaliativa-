@@ -280,8 +280,10 @@ export async function publishResult(teacher, resultId) {
   if (result.status === "PUBLISHED" || result.status === "REVISED") {
     throw new HttpError(409, "Resultado já está publicado.");
   }
-  if (!result.finalizedAt) {
-    throw new HttpError(409, "Conclua a avaliação antes de publicar.");
+  // Recalcula antes de publicar: só publica quando TODOS os professores atribuídos concluíram.
+  const fresh = await refreshResult(prisma, resultId);
+  if (!fresh?.finalizedAt) {
+    throw new HttpError(409, "A nota só pode ser publicada quando todos os professores atribuídos concluírem as avaliações (documentos e apresentação).");
   }
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -308,6 +310,10 @@ export async function publishAllForActivity(teacher, activityId) {
   await assertActivityAllowed(teacher, activityId);
   const evaluation = await prisma.evaluation.findUnique({ where: { activityId } });
   if (!evaluation) throw new HttpError(404, "Nenhuma avaliação iniciada para esta atividade.");
+
+  // Recalcula todas as notas em rascunho (média de todos os professores) antes de publicar.
+  const drafts = await prisma.evaluationResult.findMany({ where: { evaluationId: evaluation.id, status: "DRAFT" }, select: { id: true } });
+  for (const r of drafts) await refreshResult(prisma, r.id);
 
   const pending = await prisma.evaluationResult.findMany({
     where: { evaluationId: evaluation.id, status: "DRAFT", finalizedAt: { not: null } },

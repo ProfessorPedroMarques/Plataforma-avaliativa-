@@ -1,6 +1,6 @@
 
 import prisma from "../config/database.js";
-import { breakdown } from "./gradeService.js";
+import { breakdown, teacherGrades } from "./gradeService.js";
 import { HttpError } from "../utils/http.js";
 
 // Resolve o registro Student a partir do userId autenticado.
@@ -204,7 +204,7 @@ export async function listPublishedGrades(studentId) {
     where: { studentId, status: { in: PUBLISHED_STATES } },
     orderBy: { publishedAt: "desc" },
     include: {
-      evaluation: { select: { title: true, rubricVersionId: true, activity: { select: { id: true, title: true } } } },
+      evaluation: { select: { title: true, rubricVersionId: true, activityId: true, activity: { select: { id: true, title: true } } } },
       submission: { select: { id: true, title: true } },
       group: { select: { id: true, name: true } }
     }
@@ -212,7 +212,12 @@ export async function listPublishedGrades(studentId) {
   const out = [];
   for (const r of results) {
     const b = await breakdown(prisma, r);
+    // Nota de cada professor (0 a 10) para o painel do aluno.
+    const teachers = (await teacherGrades(prisma, { activityId: r.evaluation.activityId, studentId, submissionId: r.submission?.id }))
+      .map(t => ({ teacher: t.teacher, grade10: t.grade10, documentsScore: t.documents?.score ?? null, documentsMax: t.documents?.max ?? null,
+        presentationScore: t.presentation?.score ?? null, presentationMax: t.presentation?.max ?? null }));
     out.push({
+      teachers,
       resultId: r.id,
       activity: r.evaluation.activity ? { id: r.evaluation.activity.id, title: r.evaluation.activity.title } : null,
       projectTitle: r.submission?.title || null,
@@ -270,8 +275,22 @@ export async function getPublishedGradeDetail(studentId, resultId) {
   }));
   const presentationNotes = base.filter(e => e.notes).map(e => ({ teacher: e.teacher.user.name, notes: e.notes }));
 
+  // Documentos: comentário de cada professor que avaliou (avaliações por professor).
+  const docEvals = result.submission ? await prisma.documentEvaluation.findMany({
+    where: { submissionId: result.submission.id },
+    include: { teacher: { select: { user: { select: { name: true } } } } },
+    orderBy: { createdAt: "asc" }
+  }) : [];
+  const docBase = docEvals.some(e => e.complete) ? docEvals.filter(e => e.complete) : docEvals;
+  const documentNotes = docBase.filter(e => e.feedback).map(e => ({ teacher: e.teacher.user.name, notes: e.feedback }));
+  const legacyDocFeedback = result.feedbacks.find(f => f.type === "GENERAL")?.content || null;
+
+  // Avaliação completa de cada professor: notas por critério, comentários e nota de 0 a 10.
+  const teachers = await teacherGrades(prisma, { activityId: result.evaluation.activityId, studentId, submissionId: result.submission?.id });
+
   return {
     resultId: result.id,
+    teachers,
     activity: result.evaluation.activity,
     projectTitle: result.submission?.title || null,
     group: result.group ? { id: result.group.id, name: result.group.name } : null,
@@ -279,7 +298,9 @@ export async function getPublishedGradeDetail(studentId, resultId) {
     status: result.status,
     publishedAt: result.publishedAt,
     evaluatedAt: result.finalizedAt,
-    documentFeedback: result.feedbacks.find(f => f.type === "GENERAL")?.content || null,
+    documentFeedback: docEvals.length ? null : legacyDocFeedback,
+    documentNotes,
+    documentEvaluators: docBase.length,
     generalFeedback: result.feedbacks.find(f => f.type === "FINAL")?.content || null,
     documentCriteria, presentationCriteria, presentationNotes,
     evaluators: base.length

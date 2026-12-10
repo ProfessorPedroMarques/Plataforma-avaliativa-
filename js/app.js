@@ -94,15 +94,30 @@ function openModal(title, html) {
 function closeModal() { const m = document.getElementById("modal-bg"); if (m) m.remove(); }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
-// Composição da nota: grupo (documentos) + apresentação = final
-function scoreBox({ groupScore, groupMax, presentationScore, presentationMax, finalScore, maxScore }) {
+// Composição da nota: documentos (média dos professores) + apresentação (média da banca) = média geral 0 a 10
+function scoreBox({ groupScore, groupMax, presentationScore, presentationMax, finalScore, maxScore, grade10 }) {
   return `<div class="scorebox">
-    <div class="sb"><div class="sb-l">Nota do grupo<small>documentos</small></div><div class="sb-v">${num(groupScore)}<small> / ${num(groupMax)}</small></div></div>
+    <div class="sb"><div class="sb-l">Documentos<small>média dos professores</small></div><div class="sb-v">${num(groupScore)}<small> / ${num(groupMax)}</small></div></div>
     <div class="sb-op">+</div>
-    <div class="sb"><div class="sb-l">Apresentação<small>individual</small></div><div class="sb-v">${num(presentationScore)}<small> / ${num(presentationMax)}</small></div></div>
+    <div class="sb"><div class="sb-l">Apresentação<small>média da banca</small></div><div class="sb-v">${num(presentationScore)}<small> / ${num(presentationMax)}</small></div></div>
     <div class="sb-op">=</div>
-    <div class="sb final"><div class="sb-l">Nota final<small>&nbsp;</small></div><div class="sb-v">${num(finalScore)}<small> / ${num(maxScore)}</small></div></div>
+    <div class="sb final"><div class="sb-l">Média geral<small>${num(finalScore)} de ${num(maxScore)} pontos</small></div><div class="sb-v">${grade10 === null || grade10 === undefined ? "—" : num(grade10)}<small> / 10</small></div></div>
   </div>`;
+}
+
+// Nota de cada professor (0 a 10) e, por último, a média geral (0 a 10).
+function teacherGradesTable(g) {
+  const list = g.teachers || [];
+  if (!list.length) return "";
+  const part = (score, max) => score === null || score === undefined ? '<span class="muted">—</span>' : `${num(score)}<span class="muted"> / ${num(max)}</span>`;
+  return `<div class="table-wrap"><table class="sheet tg-table"><thead><tr><th>Professor</th><th class="num">Documentos</th><th class="num">Apresentação</th><th class="num">Nota (0 a 10)</th></tr></thead><tbody>
+    ${list.map(t => {
+      const doc = t.documents ? [t.documents.score, t.documents.max] : [t.documentsScore, t.documentsMax];
+      const pre = t.presentation ? [t.presentation.score, t.presentation.max] : [t.presentationScore, t.presentationMax];
+      return `<tr><td><b>${esc(t.teacher)}</b></td><td class="num">${part(...doc)}</td><td class="num">${part(...pre)}</td><td class="num g10">${t.grade10 === null ? "—" : num(t.grade10)}</td></tr>`;
+    }).join("")}
+    <tr class="tg-avg"><td>Média geral</td><td class="num">${num(g.groupScore)} / ${num(g.groupMax)}</td><td class="num">${num(g.presentationScore)} / ${num(g.presentationMax)}</td><td class="num g10">${g.grade10 === null || g.grade10 === undefined ? "—" : num(g.grade10)}</td></tr>
+  </tbody></table></div>`;
 }
 
 // Linhas de critério com campos de nota + comentário (avaliação documental)
@@ -309,10 +324,12 @@ const StudentArea = {
     await guard(async () => {
       const [acts, grades] = await Promise.all([api.stActivities(), api.stGrades()]);
       const pend = acts.filter(a => a.windowOpen && (!a.mySubmission || ["NOT_STARTED", "IN_PROGRESS", "RETURNED", "RESUBMITTED"].includes(a.mySubmission.status)));
-      const media = grades.length ? grades.reduce((s, g) => s + g.finalScore, 0) / grades.length : null;
+      const withGrade = grades.filter(g => g.grade10 !== null && g.grade10 !== undefined);
+      const media = withGrade.length ? withGrade.reduce((s, g) => s + g.grade10, 0) / withGrade.length : null;
       const details = await Promise.all(grades.slice(0, 3).map(g => api.stGrade(g.resultId).catch(() => null)));
       const feedbacks = details.filter(Boolean).flatMap(d => [
         ...(d.documentFeedback ? [{ act: d.activity?.title, who: "Avaliação dos documentos", text: d.documentFeedback }] : []),
+        ...(d.documentNotes || []).map(n => ({ act: d.activity?.title, who: `Documentos · ${n.teacher}`, text: n.notes })),
         ...(d.presentationNotes || []).map(n => ({ act: d.activity?.title, who: `Apresentação · ${n.teacher}`, text: n.notes }))
       ]);
       const subState = (a) => {
@@ -325,7 +342,7 @@ const StudentArea = {
           ${stat("Projetos", acts.length)}
           ${stat("Envios pendentes", pend.length, pend.length ? "dentro do prazo" : "nada pendente", "t-yellow")}
           ${stat("Notas publicadas", grades.length, "", "t-blue")}
-          ${stat("Média das notas finais", media === null ? "—" : num(media), "", "t-green")}
+          ${stat("Média geral (0 a 10)", media === null ? "—" : num(media), grades.length > 1 ? `média de ${grades.length} projetos` : "", "t-green")}
         </div>
         ${pend.length ? `<div style="margin-top:16px">${alertBox("warn", `<b>${pend.length} envio(s) pendente(s).</b> ${pend.map(a => `${esc(a.title)} (${prazo(a.dueDate)})`).join(" · ")}`)}</div>` : ""}
         <div class="grid cols-2-1" style="margin-top:16px">
@@ -341,9 +358,13 @@ const StudentArea = {
               : emptyBox("Os comentários dos professores aparecem aqui quando as notas forem publicadas.", "message")}
           </div>
         </div>
-        ${grades.length ? `<div class="card"><div class="card-head"><h3>${icon("award")} Último resultado</h3><button class="btn sm ghost" style="margin-left:auto" onclick="StudentArea.go('notas')">Ver todas as notas</button></div>
-          <div class="gc-head"><div><div class="title">${esc(grades[0].activity?.title || "Avaliação")}</div><div class="sub">${grades[0].group ? "Grupo " + esc(grades[0].group.name) + " · " : ""}publicada em ${fmtDay(grades[0].publishedAt)}</div></div>
-          <button class="btn sm ghost" onclick="StudentArea.gradeDetail('${grades[0].resultId}')">Detalhes</button></div>${scoreBox(grades[0])}</div>` : ""}`;
+        <div class="card"><div class="card-head"><h3>${icon("award")} Minhas notas por professor</h3>${grades.length ? `<button class="btn sm ghost" style="margin-left:auto" onclick="StudentArea.go('notas')">Ver todas as notas</button>` : ""}</div>
+          ${grades.length ? grades.map(g => `<div class="grade-card">
+            <div class="gc-head"><div><div class="title">${esc(g.activity?.title || "Avaliação")}</div><div class="sub">${g.group ? "Grupo " + esc(g.group.name) + " · " : ""}publicada em ${fmtDay(g.publishedAt)}</div></div>
+              <button class="btn sm ghost" onclick="StudentArea.gradeDetail('${g.resultId}')">Notas e comentários de cada professor</button></div>
+            ${teacherGradesTable(g)}</div>`).join("")
+            : emptyBox("As notas de cada professor e a sua média geral (0 a 10) aparecem aqui quando forem publicadas.", "award")}
+        </div>`;
     });
   },
 
@@ -436,14 +457,14 @@ const StudentArea = {
   async notas(view) {
     await guard(async () => {
       const grades = await api.stGrades();
-      view.innerHTML = pageHead("Notas e feedback", "Nota final = nota do grupo (documentos enviados) + nota individual da apresentação. As notas aparecem aqui depois de publicadas pelos professores.")
+      view.innerHTML = pageHead("Notas e feedback", "Veja a nota que cada professor deu (documentos e apresentação) e a sua média geral de 0 a 10. As notas aparecem aqui depois de publicadas pelos professores.")
         + (grades.length ? grades.map(g => `<div class="grade-card">
               <div class="gc-head"><div><div class="title">${esc(g.activity?.title || "Avaliação")}</div>
                 <div class="sub">${g.group ? "Grupo " + esc(g.group.name) + " · " : ""}publicada em ${fmtDay(g.publishedAt)} ${pill(g.status)}</div></div>
-                <button class="btn sm ghost" onclick="StudentArea.gradeDetail('${g.resultId}')">Ver detalhes e comentários</button></div>
-              ${scoreBox(g)}</div>`).join("")
-          + `<div class="card"><div class="card-head"><h3>${icon("history")} Histórico de avaliações</h3></div><div class="table-wrap"><table class="sheet"><thead><tr><th>Atividade</th><th>Publicada em</th><th class="num">Grupo</th><th class="num">Apresentação</th><th class="num">Final</th><th>Situação</th></tr></thead><tbody>
-            ${grades.map(g => `<tr><td>${esc(g.activity?.title || "—")}</td><td>${fmtDay(g.publishedAt)}</td><td class="num">${num(g.groupScore)}</td><td class="num">${num(g.presentationScore)}</td><td class="num"><b>${num(g.finalScore)}</b> / ${num(g.maxScore)}</td><td>${pill(g.status)}</td></tr>`).join("")}
+                <button class="btn sm ghost" onclick="StudentArea.gradeDetail('${g.resultId}')">Ver notas e comentários de cada professor</button></div>
+              ${teacherGradesTable(g)}${scoreBox(g)}</div>`).join("")
+          + `<div class="card"><div class="card-head"><h3>${icon("history")} Histórico de avaliações</h3></div><div class="table-wrap"><table class="sheet"><thead><tr><th>Atividade</th><th>Publicada em</th><th class="num">Documentos</th><th class="num">Apresentação</th><th class="num">Média geral (0 a 10)</th><th>Situação</th></tr></thead><tbody>
+            ${grades.map(g => `<tr><td>${esc(g.activity?.title || "—")}</td><td>${fmtDay(g.publishedAt)}</td><td class="num">${num(g.groupScore)}</td><td class="num">${num(g.presentationScore)}</td><td class="num"><b>${g.grade10 === null || g.grade10 === undefined ? "—" : num(g.grade10)}</b></td><td>${pill(g.status)}</td></tr>`).join("")}
             </tbody></table></div></div>`
           : emptyBox("Nenhuma nota publicada ainda. Assim que os professores publicarem, ela aparecerá aqui.", "award"));
     });
@@ -452,14 +473,28 @@ const StudentArea = {
   async gradeDetail(id) {
     await guard(async () => {
       const g = await api.stGrade(id);
-      const crit = (list) => list.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Critério</th><th class="num">Nota</th></tr></thead><tbody>${list.map(c => `<tr><td>${esc(c.title)}${c.comment ? `<div class="cell-sub">${esc(c.comment)}</div>` : ""}</td><td class="num"><b>${num(c.score)}</b> / ${num(c.maxPoints)}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">—</p>';
-      openModal("Detalhe da nota", `
+      const crit = (list) => list.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Critério</th><th class="num">Nota</th></tr></thead><tbody>${list.map(c => `<tr><td>${esc(c.title)}${c.comment ? `<div class="cell-sub" style="white-space:pre-line">${esc(c.comment)}</div>` : ""}</td><td class="num"><b>${num(c.score)}</b> / ${num(c.maxPoints)}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">—</p>';
+      const teachers = g.teachers || [];
+      const teacherCard = (t) => `<div class="tg-card">
+        <div class="tg-head"><b>${icon("user", "sm")} ${esc(t.teacher)}</b><span>Nota deste professor: <span class="tg-grade">${t.grade10 === null ? "—" : num(t.grade10)}</span> <span class="muted">/ 10</span></span></div>
+        ${t.documents ? `<div class="kv" style="margin-top:6px"><b>${icon("file", "sm")} Documentos do grupo</b> · ${num(t.documents.score)} de ${num(t.documents.max)}</div>${crit(t.documents.criteria)}
+          ${t.documents.comment ? `<div class="tg-comment"><b>Comentário:</b> ${esc(t.documents.comment)}</div>` : ""}` : ""}
+        ${t.presentation ? `<div class="kv" style="margin-top:10px"><b>${icon("presentation", "sm")} Sua apresentação</b> · ${num(t.presentation.score)} de ${num(t.presentation.max)}</div>${crit(t.presentation.criteria)}
+          ${t.presentation.comment ? `<div class="tg-comment"><b>Observações:</b> ${esc(t.presentation.comment)}</div>` : ""}` : ""}
+      </div>`;
+      openModal("Notas e comentários dos professores", `
         <p class="kv"><b>${esc(g.activity?.title || "")}</b>${g.group ? " · Grupo " + esc(g.group.name) : ""}</p>
-        ${scoreBox(g)}
+        <div class="g10-hero"><div class="v">${g.grade10 === null || g.grade10 === undefined ? "—" : num(g.grade10)}<small> / 10</small></div>
+          <div class="l"><b>Média geral</b>${teachers.length > 1 ? `média das avaliações de ${teachers.length} professores` : "nota de 0 a 10"}</div></div>
+        ${teachers.length ? `<h4 class="sec-h">${icon("users", "sm")} Nota de cada professor</h4>${teacherGradesTable(g)}
+          <h4 class="sec-h">${icon("message", "sm")} Avaliação detalhada de cada professor</h4>${teachers.map(teacherCard).join("")}
+          <h4 class="sec-h">${icon("award", "sm")} Como a média geral é calculada</h4>
+          <p class="help" style="margin-top:0">Média dos professores nos documentos + média dos professores na apresentação, convertida para 0 a 10.</p>${scoreBox(g)}`
+        : `${scoreBox(g)}
         <h4 class="sec-h">${icon("file", "sm")} Documentos do grupo</h4>${crit(g.documentCriteria)}
         ${g.documentFeedback ? `<div class="card subtle" style="margin-top:10px"><div class="kv"><b>Comentário sobre os documentos</b></div><p style="margin-top:4px">${esc(g.documentFeedback)}</p></div>` : ""}
-        <h4 class="sec-h">${icon("presentation", "sm")} Sua apresentação${g.evaluators > 1 ? ` · média de ${g.evaluators} avaliadores` : ""}</h4>${crit(g.presentationCriteria)}
-        ${(g.presentationNotes || []).map(n => `<div class="card subtle" style="margin-top:10px"><div class="kv"><b>Observações de ${esc(n.teacher)}</b></div><p style="margin-top:4px">${esc(n.notes)}</p></div>`).join("")}
+        <h4 class="sec-h">${icon("presentation", "sm")} Sua apresentação</h4>${crit(g.presentationCriteria)}
+        ${(g.presentationNotes || []).map(n => `<div class="card subtle" style="margin-top:10px"><div class="kv"><b>Observações de ${esc(n.teacher)}</b></div><p style="margin-top:4px">${esc(n.notes)}</p></div>`).join("")}`}
         <p class="help" style="margin-top:12px">Avaliada em ${fmtDate(g.evaluatedAt)} · Publicada em ${fmtDate(g.publishedAt)}</p>`);
     });
   }
@@ -542,12 +577,12 @@ const TeacherArea = {
       const SUB = (e) => {
         const s = e.submission;
         if (e.published) return tag("PUBLISHED", "Nota publicada");
-        if (e.evaluated) return tag("EVALUATED", `Avaliado · ${num(e.groupScore)}`);
+        if (e.myEvaluation) return e.myEvaluation.complete ? tag("EVALUATED", `Você avaliou · ${num(e.myEvaluation.score)}`) : tag("IN_PROGRESS", `Sua avaliação incompleta · ${num(e.myEvaluation.score)}`);
         if (!s || !s.files) return tag("DRAFT", "Ainda não enviou");
         if (["NOT_STARTED", "IN_PROGRESS"].includes(s.status)) return tag("WARN", `${s.files} arquivo(s), envio não confirmado`);
         return tag("SUBMITTED", `${s.files} arquivo(s) enviado(s)`);
       };
-      view.innerHTML = pageHead("Avaliação documental", "Para cada atividade, veja os critérios cadastrados, os grupos e os integrantes. Abra a avaliação para baixar os arquivos e dar a nota do grupo.")
+      view.innerHTML = pageHead("Avaliação documental", "Para cada atividade, veja os critérios cadastrados, os grupos e os integrantes. Cada professor faz a sua própria avaliação; a nota do grupo é a média das avaliações de todos os professores.")
         + list.map(x => `<div class="card">
           <div class="card-head"><h3>${esc(x.activity.title)}</h3>${pill(x.activity.status)}<span class="meta">${prazo(x.activity.dueDate)}</span></div>
           <div class="grid cols-2-1">
@@ -555,8 +590,8 @@ const TeacherArea = {
               ${x.ungrouped.length ? alertBox("warn", `Alunos sem grupo: ${x.ungrouped.map(esc).join(", ")}. O administrador precisa incluí-los em um grupo.`) : ""}
               ${x.entries.length ? x.entries.map(e => `<div class="list-item"><div class="info">
                   <div class="title">${esc(e.name)} ${SUB(e)}</div>
-                  <div class="sub">${e.kind === "GROUP" ? `Integrantes: ${e.members.map(m => esc(m.name)).join(", ") || "nenhum"}` : "Entrega individual"}</div></div>
-                <button class="btn sm ${e.evaluated ? "ghost" : ""}" ${e.members.length ? "" : "disabled"} onclick="TeacherArea.openDocs('${x.activity.id}','${e.groupId || ""}','${e.studentId || ""}')">${e.evaluated ? "Ver / editar nota" : "Avaliar documentos"}</button></div>`).join("")
+                  <div class="sub">${e.kind === "GROUP" ? `Integrantes: ${e.members.map(m => esc(m.name)).join(", ") || "nenhum"}` : "Entrega individual"}${e.evaluators ? ` · ${e.evaluators} professor(es) avaliaram · média do grupo <b>${num(e.groupScore)}</b>` : ""}</div></div>
+                <button class="btn sm ${e.evaluated ? "ghost" : ""}" ${e.members.length ? "" : "disabled"} onclick="TeacherArea.openDocs('${x.activity.id}','${e.groupId || ""}','${e.studentId || ""}')">${e.evaluated ? "Ver / editar sua nota" : "Avaliar documentos"}</button></div>`).join("")
                 : emptyBox(x.activity.mode === "GROUP" ? "Nenhum grupo cadastrado." : "Nenhum aluno.", "users")}
             </div>
             <div class="card subtle"><div class="kv"><b>Critérios dos documentos</b> · nota máxima do grupo ${num(x.documentMax)}</div>
@@ -582,19 +617,24 @@ const TeacherArea = {
         <h4 class="sec-h">${icon("clip", "sm")} Arquivos</h4>
         <div>${ctx.submission.files.map(f => `<button class="btn sm ghost" style="margin:0 6px 6px 0" data-dl="/api/teacher/files/${f.id}/download" data-name="${esc(f.originalName)}">${icon("download", "sm")} ${esc(f.originalName)}</button>`).join("") || '<span class="muted">Sem arquivos enviados pelo sistema.</span>'}</div>
         ${ctx.submission.description ? `<p class="help">Observação dos alunos: ${esc(ctx.submission.description)}</p>` : ""}
-        ${ctx.locked ? alertBox("warn", "As notas deste grupo já foram publicadas e não podem ser alteradas por aqui.") : ""}
-        <h4 class="sec-h">${icon("criteria", "sm")} Critérios dos documentos</h4>
+        ${ctx.published ? `<div style="margin-top:12px">${alertBox("warn", "A nota deste grupo já foi publicada. Para lançar ou alterar a sua avaliação, informe a justificativa (fica registrada no histórico).")}</div>` : ""}
+        <h4 class="sec-h">${icon("criteria", "sm")} Sua avaliação dos documentos</h4>
+        <p class="help" style="margin-top:0">Cada professor avalia de forma independente: você vê e altera somente as suas notas.</p>
         ${criteriaInputs(ctx.documentCriteria, "doc")}
-        <div class="field" style="margin-top:12px"><label for="docfb">Comentário geral sobre os documentos (visível aos alunos após a publicação)</label><textarea id="docfb">${esc(ctx.documentFeedback ?? "")}</textarea></div>
-        <div class="eval-summary"><span>Nota do grupo</span><span class="big">${num(ctx.groupScore)}</span><span class="kv">de ${num(ctx.groupMax)}</span></div>
-        ${ctx.locked ? "" : `<button class="btn" id="savedoc">${icon("save")} Salvar notas dos documentos</button>`}
+        <div class="field" style="margin-top:12px"><label for="docfb">Seu comentário sobre os documentos (visível aos alunos após a publicação)</label><textarea id="docfb">${esc(ctx.documentFeedback ?? "")}</textarea></div>
+        <div class="eval-summary"><span>Sua nota</span><span class="big">${ctx.myScore === null ? "—" : num(ctx.myScore)}</span><span class="kv">de ${num(ctx.groupMax)}${ctx.myScore !== null && !ctx.myComplete ? " (incompleta)" : ""}</span></div>
+        ${ctx.evaluators.length ? `<p class="kv">Professores: ${ctx.evaluators.map(b => `${esc(b.teacher)}${b.mine ? " (você)" : ""}: <b>${num(b.score)}</b>${b.complete ? "" : " (incompleta)"}`).join(" · ")} → nota do grupo (média) <b>${num(ctx.groupScore)}</b></p>` : ""}
+        ${ctx.published ? '<div class="field"><label for="docjust">Justificativa da alteração (obrigatória)</label><input id="docjust"></div>' : ""}
+        <button class="btn ${ctx.published ? "danger solid" : ""}" id="savedoc">${icon("save")} ${ctx.published ? "Salvar revisão" : "Salvar minha avaliação"}</button>
         <h4 class="sec-h">${icon("lock", "sm")} Observações internas (não visíveis aos alunos)</h4>
         <div>${(det.notes || []).map(n => `<div class="list-item"><div class="info"><div>${esc(n.content)}</div><div class="sub">${esc(n.author?.name || "")} · ${fmtDay(n.createdAt)}</div></div></div>`).join("") || '<p class="muted">Nenhuma.</p>'}</div>
         <div class="row" style="margin-top:8px"><input id="note" placeholder="Nova observação interna"><button class="btn sm ghost" id="addnote" style="flex:0 0 auto">Registrar</button></div>`);
       document.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => downloadFile(b.dataset.dl, b.dataset.name));
       if ($("#savedoc")) $("#savedoc").onclick = () => guard(async () => {
-        const r = await api.tDocSave(submissionId, { scores: collectInputs("doc"), feedback: $("#docfb").value });
-        toast(`Notas salvas. Nota do grupo: ${num(r.groupScore)}`);
+        const body = { scores: collectInputs("doc"), feedback: $("#docfb").value };
+        if (ctx.published) { body.justification = $("#docjust").value.trim(); if (!body.justification) return toast("Informe a justificativa.", "err"); }
+        const r = await api.tDocSave(submissionId, body);
+        toast(`Sua avaliação foi salva${r.myComplete ? "" : " (incompleta: faltam critérios obrigatórios)"}. Sua nota: ${num(r.myScore)} · média do grupo: ${num(r.groupScore)}`);
         this.evaluateDocs(submissionId);
         if (this.tab === "documentos" && $("#view")) this.documentos($("#view"));
         this.refreshHome();
@@ -636,16 +676,16 @@ const TeacherArea = {
         <span class="meta">${p.criteriaCount} critério(s) · nota máxima ${num(p.maxScore)} · você avaliou ${done} de ${total}</span></div>
       ${p.criteriaCount ? "" : alertBox("warn", "O administrador ainda não cadastrou critérios de apresentação ativos.")}
       ${p.groups.map(g => `<h4 class="sec-h">${icon(g.id ? "users" : "user", "sm")} ${esc(g.name)} · ${g.members.length} integrante(s)</h4>
-        ${g.members.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Aluno</th><th>Sua avaliação</th><th class="num">Grupo</th><th class="num">Apresentação</th><th class="num">Final</th><th></th></tr></thead><tbody>
+        ${g.members.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Aluno</th><th>Sua avaliação</th><th class="num">Documentos</th><th class="num">Apresentação</th><th class="num">Média (0 a 10)</th><th></th></tr></thead><tbody>
           ${g.members.map(m => { const [cls, label] = ST[m.state] || ST.NOT_STARTED; return `<tr><td><b>${esc(m.name)}</b><div class="cell-sub">${tag(cls, label)}${m.evaluators > 1 ? ` · ${m.evaluators} avaliadores (média)` : ""}</div></td>
             <td>${mine(m)}</td>
             <td class="num">${m.groupScore === null ? "—" : num(m.groupScore)}</td>
             <td class="num">${m.presentationScore === null ? "—" : num(m.presentationScore)}</td>
-            <td class="num"><b>${m.finalScore === null ? "—" : num(m.finalScore)}</b></td>
+            <td class="num"><b>${m.grade10 === null || m.grade10 === undefined ? "—" : num(m.grade10)}</b></td>
             <td class="num"><button class="btn sm ${m.myEvaluation?.complete ? "ghost" : ""}" ${p.criteriaCount ? "" : "disabled"} onclick="TeacherArea.evalStudent('${p.activity.id}','${m.id}')">${m.myEvaluation ? "Ver / editar" : "Avaliar"}</button></td></tr>`; }).join("")}
         </tbody></table></div>` : '<p class="muted">Sem integrantes.</p>'}`).join("")}
       <div class="form-foot" style="margin-top:16px"><button class="btn secondary" onclick="TeacherArea.publishAll('${p.activity.id}')">${icon("publish")} Publicar notas prontas</button>
-        <span class="help" style="margin:0">Publica as notas completas (documentos do grupo + apresentação).</span></div></div>`;
+        <span class="help" style="margin:0">Publica as notas em que todos os professores já concluíram as avaliações. Nota final = média dos professores nos documentos + média da banca na apresentação.</span></div></div>`;
   },
 
   async refreshProjects() {
@@ -672,7 +712,7 @@ const TeacherArea = {
         <div class="field"><label for="pnotes">Observações sobre o desempenho do aluno</label><textarea id="pnotes" placeholder="Pontos fortes, o que melhorar...">${esc(ctx.notes || "")}</textarea></div>
         ${published ? '<div class="field"><label for="pjust">Justificativa da alteração (obrigatória)</label><input id="pjust"></div>' : ""}
         ${ctx.banca.length > 1 ? `<p class="kv">Banca: ${ctx.banca.map(b => `${esc(b.teacher)}${b.mine ? " (você)" : ""}: <b>${num(b.score)}</b>${b.complete ? "" : " (incompleta)"}`).join(" · ")} → média <b>${num(ctx.presentationScore)}</b></p>` : ""}
-        <p class="kv" style="margin:6px 0 14px">Nota do grupo: <b>${ctx.groupScore === null ? "documentos ainda não avaliados" : num(ctx.groupScore)}</b> · Nota final atual: <b>${ctx.finalScore === null ? "—" : num(ctx.finalScore)}</b></p>
+        <p class="kv" style="margin:6px 0 14px">Nota do grupo: <b>${ctx.groupScore === null ? "documentos ainda não avaliados" : num(ctx.groupScore)}</b> · Média geral atual: <b>${ctx.grade10 === null || ctx.grade10 === undefined ? "—" : num(ctx.grade10) + " / 10"}</b></p>
         <button class="btn ${published ? "danger solid" : ""}" id="psave">${icon("save")} ${published ? "Salvar revisão" : "Salvar avaliação"}</button>`);
       const calc = () => {
         let t = 0, filled = 0; const ins = [...document.querySelectorAll(".modal .pin")];
@@ -747,7 +787,7 @@ const AdminArea = {
           ${stat("Avaliações pendentes", o.evaluations.pending, "alunos ainda sem nota completa", "t-yellow")}
         </div>
         <div class="card" style="margin-top:16px"><div class="card-head"><h3>${icon("chart")} Resultados por atividade</h3><span class="meta">${o.presentationCriteria} critério(s) de apresentação ativo(s)</span></div>
-          ${o.byActivity.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Atividade</th><th>Documentos enviados</th><th>Documentos avaliados</th><th>Apresentações avaliadas</th><th>Notas publicadas</th><th class="num">Média final</th></tr></thead><tbody>
+          ${o.byActivity.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Atividade</th><th>Documentos enviados</th><th>Documentos avaliados</th><th>Apresentações avaliadas</th><th>Notas publicadas</th><th class="num">Média (0 a 10)</th></tr></thead><tbody>
             ${o.byActivity.map(a => `<tr><td><b>${esc(a.title)}</b><div class="cell-sub">${pill(a.status)} · ${a.mode === "GROUP" ? "em grupo" : "individual"} · ${prazo(a.dueDate)}</div></td>
               <td class="nowrap">${a.documentsSent} de ${a.units} ${progress(a.documentsSent, a.units)}</td>
               <td class="nowrap">${a.documentsEvaluated} de ${a.units} ${progress(a.documentsEvaluated, a.units)}</td>

@@ -2,7 +2,8 @@
 // =====================================================================
 // AVALIAÇÃO EM DUAS ETAPAS (Professor)
 //  1) DOCUMENTOS enviados  → critérios de documento (scope GROUP)
-//     A nota vale para TODOS os integrantes do grupo (nota do grupo).
+//     CADA professor avaliador faz a sua avaliação (independente dos outros).
+//     A nota do grupo é a MÉDIA das avaliações e vale para TODOS os integrantes.
 //  2) APRESENTAÇÃO         → critérios de apresentação (scope INDIVIDUAL)
 //     Nota individual de cada aluno.
 //  NOTA FINAL do aluno = nota do grupo + nota da apresentação
@@ -12,7 +13,9 @@ import prisma from "../config/database.js";
 import { HttpError } from "../utils/http.js";
 import { allowedActivityIds } from "./teacherService.js";
 import { assertActivityAllowed, getOrCreateEvaluation, getActiveCriteria } from "./evaluationService.js";
-import { recompute } from "./groupEvaluationService.js";
+import {
+  refreshResult, scoreDocumentEvaluation, syncDocumentAverage, documentCriteriaOf, averagingBase
+} from "./gradeService.js";
 import { calculateResult, validateCriterionScore } from "../utils/rubricCalculation.js";
 
 const isEmpty = v => v === null || v === undefined || v === "";
@@ -82,6 +85,24 @@ async function ensureResult(evaluationId, studentId, { groupId, submissionId }) 
 
 // ---------------- 1) AVALIAÇÃO DOS DOCUMENTOS ----------------
 
+const isPublished = r => r.status === "PUBLISHED" || r.status === "REVISED";
+
+// Avaliações de documentos de uma entrega (todos os professores), com nomes.
+function documentEvaluationsOf(db, submissionId) {
+  return db.documentEvaluation.findMany({
+    where: { submissionId },
+    include: { scores: true, teacher: { select: { id: true, user: { select: { name: true } } } } },
+    orderBy: { createdAt: "asc" }
+  });
+}
+
+// Nota média do grupo a partir das avaliações dos professores (completas; sem nenhuma, as parciais).
+function averageOf(evaluations) {
+  const base = averagingBase(evaluations);
+  if (!base.length) return null;
+  return Number((base.reduce((s, e) => s + Number(e.score ?? 0), 0) / base.length).toFixed(2));
+}
+
 export async function openDocumentEvaluation(teacher, submissionId) {
   const submission = await getAllowedSubmission(teacher, submissionId);
   const evaluation = await getOrCreateEvaluation(teacher, submission.activity);
@@ -103,10 +124,15 @@ export async function openDocumentEvaluation(teacher, submissionId) {
 
   const criteria = await getActiveCriteria(submission.activity.rubricVersionId);
   const docCriteria = criteria.filter(c => c.scope !== "INDIVIDUAL");
+  const groupMax = calcFor(docCriteria, []).groupMax;
+  const evaluations = await documentEvaluationsOf(prisma, submission.id);
+  const mine = evaluations.find(e => e.teacherId === teacher.id) || null;
+  const myByCrit = new Map((mine?.scores || []).map(s => [s.criterionId, s]));
+  const published = results.some(isPublished);
+
+  // Nota do grupo exibida: a gravada no resultado (congelada se publicada) ou a média atual.
   const ref = results[0];
-  const byCrit = new Map(ref.criterionScores.map(cs => [cs.criterionId, cs]));
-  const calc = calcFor(criteria, ref.criterionScores);
-  const locked = results.some(r => r.status === "PUBLISHED" || r.status === "REVISED");
+  const groupScore = published ? calcFor(criteria, ref.criterionScores).groupScore : (averageOf(evaluations) ?? 0);
 
   return {
     submission: {
@@ -117,14 +143,22 @@ export async function openDocumentEvaluation(teacher, submissionId) {
     activity: { id: submission.activity.id, title: submission.activity.title, mode: submission.activity.mode },
     group: submission.group ? { id: submission.group.id, name: submission.group.name } : null,
     owners,
-    documentCriteria: docCriteria.map(c => critDto(c, byCrit.get(c.id))),
-    documentFeedback: ref.feedbacks.find(f => f.type === "GENERAL")?.content || null,
-    groupScore: calc.groupScore, groupMax: calc.groupMax,
-    locked
+    // Critérios com as notas DESTE professor (cada professor vê e edita só a sua avaliação).
+    documentCriteria: docCriteria.map(c => critDto(c, myByCrit.get(c.id))),
+    documentFeedback: mine?.feedback || null,
+    myScore: mine ? Number(mine.score ?? 0) : null,
+    myComplete: mine?.complete || false,
+    evaluators: evaluations.map(e => ({
+      teacher: e.teacher.user.name, mine: e.teacherId === teacher.id,
+      score: Number(e.score ?? 0), complete: e.complete
+    })),
+    groupScore, groupMax,
+    published,
+    locked: false
   };
 }
 
-export async function saveDocumentScores(teacher, submissionId, { scores, feedback }) {
+export async function saveDocumentScores(teacher, submissionId, { scores, feedback, justification }) {
   const submission = await getAllowedSubmission(teacher, submissionId);
   const evaluation = await getOrCreateEvaluation(teacher, submission.activity);
   const criteria = await getActiveCriteria(submission.activity.rubricVersionId);
@@ -142,28 +176,43 @@ export async function saveDocumentScores(teacher, submissionId, { scores, feedba
   const owners = ownersOf(submission);
   const results = [];
   for (const o of owners) results.push(await ensureResult(evaluation.id, o.studentId, { groupId: submission.groupId, submissionId: submission.id }));
-  if (results.some(r => r.status === "PUBLISHED" || r.status === "REVISED")) {
-    throw new HttpError(409, "Há notas já publicadas para este grupo/aluno. Use o fluxo de revisão.");
+  const anyPublished = results.some(isPublished);
+  const reason = String(justification || "").trim();
+  if (anyPublished && !reason) {
+    throw new HttpError(409, "A nota deste grupo/aluno já foi publicada. Para lançar ou alterar a sua avaliação, informe a justificativa da revisão.");
   }
 
+  const docCriteria = await documentCriteriaOf(prisma, submission.activity.rubricVersionId);
+
   await prisma.$transaction(async (tx) => {
+    // 1) Avaliação DESTE professor (não altera a dos outros professores).
+    const ev = await tx.documentEvaluation.upsert({
+      where: { submissionId_teacherId: { submissionId: submission.id, teacherId: teacher.id } },
+      update: feedback === undefined ? {} : { feedback: feedback ? String(feedback).trim() : null },
+      create: { activityId: submission.activityId, submissionId: submission.id, teacherId: teacher.id, feedback: feedback ? String(feedback).trim() : null }
+    });
+    for (const item of (scores || [])) {
+      if (isEmpty(item.score)) {
+        await tx.documentScore.deleteMany({ where: { evaluationId: ev.id, criterionId: item.criterionId } });
+        continue;
+      }
+      await tx.documentScore.upsert({
+        where: { evaluationId_criterionId: { evaluationId: ev.id, criterionId: item.criterionId } },
+        update: { score: Number(item.score), comment: item.comment ?? null },
+        create: { evaluationId: ev.id, criterionId: item.criterionId, score: Number(item.score), comment: item.comment ?? null }
+      });
+    }
+    await scoreDocumentEvaluation(tx, ev.id, docCriteria);
+
+    // 2) Média dos professores → nota do grupo de cada integrante → nota final.
     for (const r of results) {
-      for (const item of (scores || [])) {
-        if (isEmpty(item.score)) {
-          await tx.criterionScore.deleteMany({ where: { resultId: r.id, criterionId: item.criterionId } });
-          continue;
-        }
-        await tx.criterionScore.upsert({
-          where: { resultId_criterionId: { resultId: r.id, criterionId: item.criterionId } },
-          update: { score: Number(item.score), comment: item.comment ?? null },
-          create: { resultId: r.id, criterionId: item.criterionId, score: Number(item.score), comment: item.comment ?? null }
-        });
+      const published = isPublished(r);
+      await syncDocumentAverage(tx, r.id, submission.id, { force: published });
+      const fresh = await refreshResult(tx, r.id, { force: published });
+      if (published) {
+        await tx.gradeRevision.create({ data: { resultId: r.id, authorId: teacher.userId, previousScore: r.score, newScore: fresh.score, justification: reason } });
+        await tx.evaluationResult.update({ where: { id: r.id }, data: { status: "REVISED" } });
       }
-      if (feedback !== undefined) {
-        await tx.feedback.deleteMany({ where: { resultId: r.id, type: "GENERAL" } });
-        if (feedback) await tx.feedback.create({ data: { resultId: r.id, authorId: teacher.userId, type: "GENERAL", content: feedback } });
-      }
-      await recompute(tx, r.id);
     }
     // Professor avaliou um envio que o aluno não confirmou: o envio passa a "em avaliação".
     if (["NOT_STARTED", "IN_PROGRESS"].includes(submission.status)) {
@@ -173,7 +222,7 @@ export async function saveDocumentScores(teacher, submissionId, { scores, feedba
           history: { create: { status: "UNDER_REVIEW", note: "Avaliação iniciada pelo professor (envio não confirmado pelo aluno)." } } }
       });
     }
-  });
+  }, { timeout: 30000, maxWait: 10000 });
 
   return openDocumentEvaluation(teacher, submissionId);
 }
@@ -199,16 +248,25 @@ export async function documentsOverview(teacher) {
       ? await prisma.evaluationResult.findMany({ where: { evaluationId: evaluation.id }, include: { criterionScores: true } })
       : [];
     const resultByStudent = new Map(results.map(r => [r.studentId, r]));
+    const docEvals = await prisma.documentEvaluation.findMany({ where: { activityId: activity.id }, select: { submissionId: true, teacherId: true, score: true, complete: true } });
     const submissions = await prisma.submission.findMany({
       where: { activityId: activity.id },
       include: { versions: { select: { _count: { select: { files: true } } } } }
     });
     const subDto = (s) => s ? { id: s.id, title: s.title, status: s.status, submittedAt: s.submittedAt, files: s.versions.reduce((n, v) => n + v._count.files, 0) } : null;
-    const scoreOf = (studentId) => {
+    // Situação de uma entrega: a avaliação DESTE professor + média de todos os professores.
+    const scoreOf = (studentId, submission) => {
       const r = resultByStudent.get(studentId);
-      const docIds = new Set(documentCriteria.map(c => c.id));
-      const evaluated = !!r && r.criterionScores.some(cs => docIds.has(cs.criterionId));
-      return { evaluated, groupScore: calcFor(criteria, r?.criterionScores).groupScore, published: r?.status === "PUBLISHED" || r?.status === "REVISED" };
+      const evals = submission ? docEvals.filter(e => e.submissionId === submission.id) : [];
+      const mine = evals.find(e => e.teacherId === teacher.id);
+      const published = r?.status === "PUBLISHED" || r?.status === "REVISED";
+      return {
+        evaluated: !!mine, // este professor já lançou a sua avaliação
+        myEvaluation: mine ? { score: Number(mine.score ?? 0), complete: mine.complete } : null,
+        evaluators: evals.length,
+        groupScore: published ? calcFor(criteria, r?.criterionScores).groupScore : averageOf(evals),
+        published
+      };
     };
 
     const enrollments = await prisma.enrollment.findMany({
@@ -226,14 +284,18 @@ export async function documentsOverview(teacher) {
       ungrouped = enrollments.filter(e => !grouped.has(e.student.id)).map(e => e.student.user.name);
       entries = groups.map(g => {
         const members = g.members.map(m => ({ id: m.student.id, name: m.student.user.name })).sort((a, b) => a.name.localeCompare(b.name));
-        const sc = members.length ? scoreOf(members[0].id) : { evaluated: false, groupScore: 0, published: false };
-        return { kind: "GROUP", groupId: g.id, name: g.name, members, submission: subDto(submissions.find(s => s.groupId === g.id)), ...sc };
+        const sub = submissions.find(s => s.groupId === g.id);
+        const sc = members.length ? scoreOf(members[0].id, sub) : { evaluated: false, myEvaluation: null, evaluators: 0, groupScore: null, published: false };
+        return { kind: "GROUP", groupId: g.id, name: g.name, members, submission: subDto(sub), ...sc };
       });
     } else {
-      entries = enrollments.map(e => ({
-        kind: "STUDENT", studentId: e.student.id, name: e.student.user.name, members: [{ id: e.student.id, name: e.student.user.name }],
-        submission: subDto(submissions.find(s => s.studentId === e.student.id)), ...scoreOf(e.student.id)
-      }));
+      entries = enrollments.map(e => {
+        const sub = submissions.find(s => s.studentId === e.student.id);
+        return {
+          kind: "STUDENT", studentId: e.student.id, name: e.student.user.name, members: [{ id: e.student.id, name: e.student.user.name }],
+          submission: subDto(sub), ...scoreOf(e.student.id, sub)
+        };
+      });
     }
     out.push({
       activity: { id: activity.id, title: activity.title, mode: activity.mode, status: activity.status, dueDate: activity.dueDate },
