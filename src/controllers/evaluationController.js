@@ -4,6 +4,8 @@ import * as evaluationService from "../services/evaluationService.js";
 import * as groupEval from "../services/groupEvaluationService.js";
 import * as assessment from "../services/assessmentService.js";
 import { recordAudit } from "../services/auditService.js";
+import { documentScores } from "../services/scoreSnapshot.js";
+import prisma from "../config/database.js";
 import { ok, created, requireString, HttpError } from "../utils/http.js";
 
 // Lista estudantes avaliáveis de uma atividade (para o professor escolher quem avaliar).
@@ -59,10 +61,12 @@ export async function publishAll(req, res) {
 export async function revise(req, res) {
   const teacher = await teacherService.getTeacherByUser(req.user.id);
   const justification = requireString(req.body.justification, "justification");
+  const total = async () => { const r = await prisma.evaluationResult.findUnique({ where: { id: req.params.resultId }, select: { score: true, maxScore: true } }); return r && { score: Number(r.score), max: Number(r.maxScore) }; };
+  const before = await total();
   const result = await evaluationService.reviseResult(teacher, req.params.resultId, {
     scores: req.body.scores, generalFeedback: req.body.generalFeedback, justification
   });
-  await recordAudit({ actorUserId: req.user.id, action: "REVISE_RESULT", entity: "EvaluationResult", entityId: req.params.resultId });
+  await recordAudit({ actorUserId: req.user.id, action: "REVISE_RESULT", entity: "EvaluationResult", entityId: req.params.resultId, details: { before, after: await total(), justification } });
   return ok(res, result, "Resultado revisado.");
 }
 
@@ -107,10 +111,13 @@ export async function openDocumentEvaluation(req, res) {
 export async function saveDocumentScores(req, res) {
   const teacher = await teacherService.getTeacherByUser(req.user.id);
   if (req.body.scores !== undefined && !Array.isArray(req.body.scores)) throw new HttpError(400, "'scores' deve ser lista.");
+  const before = await documentScores(req.params.id, teacher.id);
   const ctx = await assessment.saveDocumentScores(teacher, req.params.id, {
     scores: req.body.scores, feedback: req.body.feedback, justification: req.body.justification
   });
-  await recordAudit({ actorUserId: req.user.id, action: "SAVE_DOCUMENT_SCORES", entity: "Submission", entityId: req.params.id, details: { teacherId: teacher.id } });
+  await recordAudit({ actorUserId: req.user.id, action: "SAVE_DOCUMENT_SCORES", entity: "Submission", entityId: req.params.id, details: {
+    teacherId: teacher.id, before, after: await documentScores(req.params.id, teacher.id),
+    ...(req.body.justification ? { justification: String(req.body.justification) } : {}) } });
   return ok(res, ctx, "Sua avaliação dos documentos foi salva.");
 }
 

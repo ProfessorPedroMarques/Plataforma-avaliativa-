@@ -80,12 +80,14 @@ export async function updateCriterion(req, res) {
   if (data.weight !== undefined) data.weight = requireNumber(data.weight, "weight", { min: 0 });
   if (data.maxPoints !== undefined) data.maxPoints = requireNumber(data.maxPoints, "maxPoints", { min: 0 });
   const criterion = await rubricService.updateCriterion(req.params.criterionId, data);
+  await recordAudit({ actorUserId: req.user.id, action: "UPDATE_CRITERION", entity: "Criterion", entityId: req.params.criterionId, details: { after: criterion } });
   return ok(res, criterion, "Critério atualizado.");
 }
 
 export async function setCriterionActive(req, res) {
   if (typeof req.body.active !== "boolean") throw new HttpError(400, "Campo 'active' deve ser booleano.");
   const criterion = await rubricService.setCriterionActive(req.params.criterionId, req.body.active);
+  await recordAudit({ actorUserId: req.user.id, action: req.body.active ? "ACTIVATE_CRITERION" : "DEACTIVATE_CRITERION", entity: "Criterion", entityId: req.params.criterionId, details: { title: criterion.title } });
   return ok(res, criterion, "Status do critério atualizado.");
 }
 

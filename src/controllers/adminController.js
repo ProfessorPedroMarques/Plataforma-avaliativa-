@@ -37,10 +37,18 @@ export async function listStudents(req, res) {
   return ok(res, await adminService.listStudents());
 }
 
+// Executa uma mudança de vínculo aluno–grupo registrando o grupo anterior e o novo.
+async function withGroupAudit(req, studentId, change) {
+  const before = await adminService.groupOfStudent(studentId);
+  const result = await change();
+  const after = await adminService.groupOfStudent(studentId);
+  await recordAudit({ actorUserId: req.user.id, action: "SET_GROUP", entity: "Student", entityId: studentId, details: { groupId: after?.groupId || null, before, after } });
+  return result;
+}
+
 export async function setStudentGroup(req, res) {
   const groupId = optionalString(req.body.groupId, "groupId");
-  const r = await adminService.setStudentGroup(req.params.studentId, groupId);
-  await recordAudit({ actorUserId: req.user.id, action: "SET_GROUP", entity: "Student", entityId: req.params.studentId, details: { groupId } });
+  const r = await withGroupAudit(req, req.params.studentId, () => adminService.setStudentGroup(req.params.studentId, groupId));
   return ok(res, r, groupId ? "Aluno vinculado ao grupo." : "Aluno retirado do grupo.");
 }
 
@@ -53,7 +61,7 @@ export async function createGroup(req, res) {
     description: optionalString(req.body.description, "description"),
     studentIds
   });
-  await recordAudit({ actorUserId: req.user.id, action: "CREATE", entity: "StudentGroup", entityId: g.id });
+  await recordAudit({ actorUserId: req.user.id, action: "CREATE", entity: "StudentGroup", entityId: g.id, details: { after: { name: g.name, members: g.members.map(m => m.name) } } });
   return created(res, g, "Grupo criado.");
 }
 
@@ -62,17 +70,20 @@ export async function listGroups(req, res) {
 }
 
 export async function renameGroup(req, res) {
+  const before = (await adminService.getGroup(req.params.id)).name;
   const g = await adminService.renameGroup(req.params.id, requireString(req.body.name, "name"));
+  await recordAudit({ actorUserId: req.user.id, action: "RENAME_GROUP", entity: "StudentGroup", entityId: req.params.id, details: { before: { name: before }, after: { name: g.name } } });
   return ok(res, g, "Grupo renomeado.");
 }
 
 export async function addMember(req, res) {
-  const g = await adminService.addMember(req.params.id, requireString(req.body.studentId, "studentId"));
+  const studentId = requireString(req.body.studentId, "studentId");
+  const g = await withGroupAudit(req, studentId, () => adminService.addMember(req.params.id, studentId));
   return ok(res, g, "Aluno adicionado ao grupo.");
 }
 
 export async function removeMember(req, res) {
-  const r = await adminService.removeMember(req.params.id, req.params.studentId);
+  const r = await withGroupAudit(req, req.params.studentId, () => adminService.removeMember(req.params.id, req.params.studentId));
   return ok(res, r, "Aluno removido do grupo.");
 }
 

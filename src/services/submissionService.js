@@ -168,7 +168,7 @@ export async function getFileForOwner(studentId, fileId) {
     });
     allowed = !!member;
   }
-  if (!allowed) throw new HttpError(404, "Arquivo não encontrado.");
+  if (!allowed) throw new HttpError(403, "Este arquivo não pertence a você nem ao seu grupo.");
   return file;
 }
 

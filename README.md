@@ -19,6 +19,22 @@ Sistema web full-stack desenvolvido para a E.E. Coronel Ary Gomes para gerenciar
 
 A regra fica em um único lugar: `src/utils/rubricCalculation.js`.
 
+### Consolidação (nota do grupo + nota individual)
+A conta acima é a **média por pontos**, calculada sempre. A **nota final consolidada** usa a regra que o administrador confirma em *Relatórios e notas finais › Definir regra*:
+
+| Nota | Cálculo |
+|---|---|
+| Documental do grupo | média dos professores nos critérios de documento (0 a 10) |
+| Apresentação do grupo | média das avaliações individuais concluídas dos integrantes (0 a 10) |
+| Geral do grupo | proporcional aos pontos **ou** com pesos definidos pelo administrador |
+| Média individual | soma das notas dadas ao aluno ÷ quantidade de avaliações |
+| Final do aluno | (média individual + nota geral do grupo) ÷ 2 **ou** a média por pontos |
+
+- Sem regra confirmada, nada é consolidado. Antes de confirmar, a tela mostra a diferença aluno por aluno.
+- Só avaliações concluídas contam. Pendência aparece como *Pendente*, nunca como zero.
+- O aluno só vê a nota final depois que o administrador publica. A versão publicada fica congelada; se algo mudar, o grupo aparece como *Desatualizada* e republicar exige justificativa.
+- Arredondamento: 2 casas, meio para cima, a cada etapa. Atividades individuais não entram (não há nota de grupo).
+
 ### Senha provisória
 Professores e alunos são cadastrados com uma senha provisória. No primeiro acesso, o sistema obriga a criação de uma senha pessoal (o acesso fica bloqueado até a troca). O administrador pode redefinir uma senha provisória a qualquer momento.
 
@@ -31,6 +47,8 @@ npx prisma migrate deploy
 npx prisma generate
 npm run admin:create        # cria o administrador definido no .env
 npm run dev                 # API em http://localhost:3000
+npm test                    # testes (cria e apaga um banco temporário no PostgreSQL local)
+npm run backup              # backup do banco e do código, com teste de restauração
 ```
 
 Abra o `index.html` com o **Live Server** do VS Code em `http://127.0.0.1:5500` (endereço liberado no CORS; para outro endereço, ajuste `FRONTEND_URL` no `.env`).
@@ -48,9 +66,12 @@ Todos os alunos pertencem à mesma turma e à mesma matéria: **Desenvolvimento 
 5. **Aluno › Enviar Documentos:** escolhe os arquivos e clica em *Enviar documentos ao professor* (um clique: anexa e confirma).
 6. **Professor › Documentos Enviados:** abre, baixa, dá as notas e comenta. Documentos anexados mas não confirmados pelo aluno também aparecem, marcados com aviso.
 7. **Professor (banca) › Avaliação da Apresentação:** escolhe o projeto → vê o grupo e os integrantes → clica em **Avaliar** em cada aluno, dá a nota de cada critério, escreve observações e salva. Cada aluno tem a sua nota; cada professor da banca tem a sua avaliação (a nota da apresentação é a média da banca). Depois, *Publicar notas prontas*.
-8. **Aluno › Minhas Notas:** confere nota do grupo, da apresentação, nota final e comentários.
+8. **Admin › Relatórios e notas finais:** confirme a regra, confira as pendências, publique a nota final de cada grupo e gere os PDFs (geral, por grupo ou por aluno).
+9. **Aluno › Meu desempenho:** nota final com o cálculo passo a passo, notas do grupo, avaliação de cada professor, comentários e histórico. *Notas e feedback* continua com a média por pontos.
+10. **Admin › Critérios avaliativos:** edite, reordene, ative, desative ou retire critérios de documentos e de apresentação.
+11. **Admin › Auditoria:** quem fez o quê, quando e o que mudou.
 
-Critérios dos documentos podem ser incluídos e excluídos até o primeiro lançamento de nota. Critérios da apresentação já usados não mudam de pontuação nem de peso; ao serem excluídos saem das telas, mas as notas já dadas continuam valendo. Notas publicadas ficam congeladas; alterá-las exige justificativa (registrada no histórico).
+Critérios de documentos podem ser **incluídos** até o primeiro lançamento de nota. Critério já usado: a nota máxima não muda; mudar o peso, desativar ou retirar mostra o impacto e exige motivo e confirmação. Ao ser retirado, ele sai das telas, mas as notas e os comentários ficam guardados. Notas já publicadas só mudam se o administrador marcar essa opção, o que gera uma revisão. Notas publicadas ficam congeladas; alterá-las exige justificativa (registrada no histórico).
 
 **Cálculo:** nota do grupo = soma das notas dos critérios dos documentos · nota individual da apresentação = soma de (nota × peso) dos critérios da apresentação (média da banca) · **nota final = grupo + apresentação**.
 

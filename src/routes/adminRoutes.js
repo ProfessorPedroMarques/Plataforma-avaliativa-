@@ -5,6 +5,8 @@ import { authorizeRole } from "../middlewares/authorizeRole.js";
 import { asyncHandler } from "../utils/http.js";
 import * as c from "../controllers/adminController.js";
 import * as pr from "../controllers/presentationController.js";
+import * as co from "../controllers/consolidationController.js";
+import * as cr from "../controllers/criteriaController.js";
 
 const router = Router();
 
@@ -37,5 +39,22 @@ router.post("/presentation-criteria", asyncHandler(pr.createCriterion));
 router.put("/presentation-criteria/order", asyncHandler(pr.reorderCriteria));
 router.patch("/presentation-criteria/:id", asyncHandler(pr.updateCriterion));
 router.delete("/presentation-criteria/:id", asyncHandler(pr.deleteCriterion));
+
+// Gerenciamento de critérios avaliativos (:type = documents | presentation)
+router.get("/criteria/:type", asyncHandler(cr.list));
+router.put("/criteria/:type/order", asyncHandler(cr.reorder));
+router.post("/criteria/:type/:id/preview", asyncHandler(cr.preview));
+router.patch("/criteria/:type/:id", asyncHandler(cr.update));
+router.delete("/criteria/:type/:id", asyncHandler(cr.remove));
+
+// Relatórios e consolidação de notas
+router.get("/consolidation", asyncHandler(co.overview));
+router.post("/consolidation/rule/preview", asyncHandler(co.previewRule));
+router.post("/consolidation/rule", asyncHandler(co.confirmRule));
+router.post("/consolidation/activities/:activityId/groups/:groupId/publish", asyncHandler(co.publish));
+router.get("/reports/grades.pdf", asyncHandler(co.pdf));
+
+// Auditoria (somente leitura)
+router.get("/audit", asyncHandler(co.audit));
 
 export default router;

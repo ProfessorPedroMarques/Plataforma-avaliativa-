@@ -62,11 +62,12 @@ async function downloadFile(path, filename) {
   const headers = {};
   if (Auth.token) headers.Authorization = `Bearer ${Auth.token}`;
   const res = await fetch(API_URL + path, { headers });
-  if (!res.ok) { toast("Não autorizado a baixar este arquivo.", "err"); return; }
+  if (!res.ok) { let m; try { m = (await res.json()).message; } catch {} toast(m || "Não autorizado a baixar este arquivo.", "err"); return; }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = url; a.download = filename || "arquivo";
+  // O nome definido pelo servidor (relatórios) tem prioridade quando a resposta o informa.
+  a.href = url; a.download = res.headers.get("Content-Disposition")?.match(/filename="([^"]+\.pdf)"/)?.[1] || filename || "arquivo";
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
 }
@@ -107,8 +108,18 @@ const api = {
   // Apresentação (critérios próprios; avaliação individual)
   adPresCriteria: () => request("GET", "/api/admin/presentation-criteria"),
   adPresCreate: (b) => request("POST", "/api/admin/presentation-criteria", b),
-  adPresUpdate: (id, b) => request("PATCH", `/api/admin/presentation-criteria/${id}`, b),
-  adPresDelete: (id) => request("DELETE", `/api/admin/presentation-criteria/${id}`),
+  // Critérios avaliativos (type: documents | presentation)
+  adCriteria: (type, activityId) => request("GET", `/api/admin/criteria/${type}${activityId ? "?activityId=" + activityId : ""}`),
+  adCriterionPreview: (type, id, b) => request("POST", `/api/admin/criteria/${type}/${id}/preview`, b),
+  adCriterionUpdate: (type, id, b) => request("PATCH", `/api/admin/criteria/${type}/${id}`, b),
+  adCriterionRemove: (type, id, b) => request("DELETE", `/api/admin/criteria/${type}/${id}`, b),
+  adCriteriaOrder: (type, b) => request("PUT", `/api/admin/criteria/${type}/order`, b),
+  // Consolidação de notas, relatórios e auditoria
+  adConsolidation: (q = "") => request("GET", `/api/admin/consolidation${q}`),
+  adRulePreview: (b) => request("POST", "/api/admin/consolidation/rule/preview", b),
+  adRuleConfirm: (b) => request("POST", "/api/admin/consolidation/rule", b),
+  adConsolidationPublish: (activityId, groupId, b) => request("POST", `/api/admin/consolidation/activities/${activityId}/groups/${groupId}/publish`, b),
+  adAudit: (q = "") => request("GET", `/api/admin/audit${q}`),
   adPresOrder: (ids) => request("PUT", "/api/admin/presentation-criteria/order", { ids }),
   tPresProjects: () => request("GET", "/api/teacher/presentation/activities"),
   tPresStudent: (activityId, studentId) => request("GET", `/api/teacher/presentation/activities/${activityId}/students/${studentId}`),
@@ -122,6 +133,7 @@ const api = {
   stSubmit: (id) => request("POST", `/api/student/submissions/${id}/submit`),
   stResubmit: (id) => request("POST", `/api/student/submissions/${id}/resubmit`),
   stGrades: () => request("GET", "/api/student/grades"),
+  stPerformance: () => request("GET", "/api/student/performance"),
   stGrade: (id) => request("GET", `/api/student/grades/${id}`),
   // Teacher
   tDashboard: () => request("GET", "/api/teacher/dashboard"),

@@ -76,6 +76,18 @@ enum SubmissionStatus {
   RESUBMITTED
 }
 
+// Como a nota geral do grupo junta documentos e apresentação.
+enum GroupFormula {
+  POINTS // proporcional à pontuação máxima dos critérios (regra original da plataforma)
+  WEIGHTS // pesos definidos pelo ADMIN
+}
+
+// Como sai a nota final individual.
+enum IndividualFormula {
+  PLATFORM // regra original: (documentos + apresentação do aluno) na escala 0 a 10
+  GROUP_AVERAGE // (média individual do aluno + nota geral do grupo) / 2
+}
+
 enum FeedbackType {
   GENERAL
   POSITIVE
@@ -127,6 +139,9 @@ model User {
 
   submissionNotes SubmissionNote[] @relation("SubmissionNoteAuthor")
 
+  gradingRules        GradingRule[]
+  groupConsolidations GroupConsolidation[]
+
   @@index([role])
   @@index([active])
   @@map("users")
@@ -170,6 +185,7 @@ model Student {
   presentationEvaluations  PresentationEvaluation[]
   evaluationParticipations EvaluationStudent[]
   submissions              Submission[]
+  consolidations           StudentConsolidation[]
 
   @@map("students")
 }
@@ -299,6 +315,7 @@ model StudentGroup {
   results                  EvaluationResult[]
   submissions              Submission[]
   presentationEvaluations  PresentationEvaluation[]
+  consolidations           GroupConsolidation[]
 
   @@index([classId])
   @@map("student_groups")
@@ -396,6 +413,7 @@ model Activity {
   evaluators              ActivityEvaluator[]
   presentationEvaluations PresentationEvaluation[]
   documentEvaluations     DocumentEvaluation[]
+  consolidations          GroupConsolidation[]
 
   @@index([classId])
   @@index([teacherId])
@@ -591,6 +609,8 @@ model Criterion {
   position        Int
   required        Boolean        @default(true)
   active          Boolean        @default(true)
+  // "Excluído" depois de já usado em notas: some das telas, mas preserva o histórico.
+  archived        Boolean        @default(false)
   guidance        String?
   scope           CriterionScope @default(GROUP)
 
@@ -840,6 +860,8 @@ model PresentationCriterion {
   id          String  @id @default(uuid())
   title       String
   description String?
+  // Orientações ao avaliador (a banca vê durante a avaliação).
+  guidance    String?
   maxPoints   Decimal @default(10) @db.Decimal(8, 2)
   weight      Decimal @default(1) @db.Decimal(8, 2)
   active      Boolean @default(true)
@@ -950,4 +972,74 @@ model DocumentScore {
 
   @@unique([evaluationId, criterionId])
   @@map("document_scores")
+}
+
+// ======================================================
+// CONSOLIDAÇÃO DAS NOTAS
+// ======================================================
+
+// Regra de consolidação CONFIRMADA pelo ADMIN. Nunca é editada: cada confirmação
+// cria um registro novo e vale sempre o mais recente. Sem registro = regra não definida.
+model GradingRule {
+  id                 String            @id @default(uuid())
+  groupFormula       GroupFormula
+  documentWeight     Decimal?          @db.Decimal(8, 2)
+  presentationWeight Decimal?          @db.Decimal(8, 2)
+  individualFormula  IndividualFormula
+  justification      String?
+  confirmedById      String
+  confirmedAt        DateTime          @default(now())
+
+  confirmedBy    User                 @relation(fields: [confirmedById], references: [id], onDelete: Restrict)
+  consolidations GroupConsolidation[]
+
+  @@index([confirmedAt])
+  @@map("grading_rules")
+}
+
+// Resultado consolidado de um grupo PUBLICADO aos alunos. Cada publicação é uma versão
+// congelada (com a memória de cálculo); uma correção gera outra versão, com justificativa.
+model GroupConsolidation {
+  id         String @id @default(uuid())
+  activityId String
+  groupId    String
+  ruleId     String
+  version    Int
+
+  documentGrade     Decimal @db.Decimal(5, 2)
+  presentationGrade Decimal @db.Decimal(5, 2)
+  groupGrade        Decimal @db.Decimal(5, 2)
+  memory            Json
+
+  justification String?
+  publishedById String
+  publishedAt   DateTime @default(now())
+
+  activity    Activity     @relation(fields: [activityId], references: [id], onDelete: Restrict)
+  group       StudentGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  rule        GradingRule  @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  publishedBy User         @relation(fields: [publishedById], references: [id], onDelete: Restrict)
+
+  students StudentConsolidation[]
+
+  @@unique([activityId, groupId, version])
+  @@index([groupId])
+  @@map("group_consolidations")
+}
+
+model StudentConsolidation {
+  id              String @id @default(uuid())
+  consolidationId String
+  studentId       String
+
+  individualAverage Decimal @db.Decimal(5, 2)
+  finalGrade        Decimal @db.Decimal(5, 2)
+  memory            Json
+
+  consolidation GroupConsolidation @relation(fields: [consolidationId], references: [id], onDelete: Cascade)
+  student       Student            @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([consolidationId, studentId])
+  @@index([studentId])
+  @@map("student_consolidations")
 }

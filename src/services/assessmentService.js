@@ -96,6 +96,11 @@ function documentEvaluationsOf(db, submissionId) {
   });
 }
 
+// Nota do grupo já publicada: o valor congelado (mudanças posteriores nos critérios não a alteram).
+function frozenGroupScore(criteria, result) {
+  return result.groupScore !== null && result.groupScore !== undefined ? Number(result.groupScore) : calcFor(criteria, result.criterionScores).groupScore;
+}
+
 // Nota média do grupo a partir das avaliações dos professores (completas; sem nenhuma, as parciais).
 function averageOf(evaluations) {
   const base = averagingBase(evaluations);
@@ -132,7 +137,7 @@ export async function openDocumentEvaluation(teacher, submissionId) {
 
   // Nota do grupo exibida: a gravada no resultado (congelada se publicada) ou a média atual.
   const ref = results[0];
-  const groupScore = published ? calcFor(criteria, ref.criterionScores).groupScore : (averageOf(evaluations) ?? 0);
+  const groupScore = published ? frozenGroupScore(criteria, results.find(isPublished) || ref) : (averageOf(evaluations) ?? 0);
 
   return {
     submission: {
@@ -264,7 +269,7 @@ export async function documentsOverview(teacher) {
         evaluated: !!mine, // este professor já lançou a sua avaliação
         myEvaluation: mine ? { score: Number(mine.score ?? 0), complete: mine.complete } : null,
         evaluators: evals.length,
-        groupScore: published ? calcFor(criteria, r?.criterionScores).groupScore : averageOf(evals),
+        groupScore: published ? frozenGroupScore(criteria, r) : averageOf(evals),
         published
       };
     };

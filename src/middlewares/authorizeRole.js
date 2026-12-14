@@ -17,10 +17,14 @@ export function authorizeRole(...allowedRoles) {
     try {
       const user = await prisma.user.findUnique({
         where: { id: req.user.id },
-        select: { active: true, mustChangePassword: true }
+        select: { active: true, mustChangePassword: true, role: true }
       });
       if (!user || !user.active) {
         return res.status(401).json({ success: false, message: "Usuário inativo ou inexistente." });
+      }
+      // O papel vale o do banco, não o do token (que pode ser anterior a uma mudança de perfil).
+      if (!allowedRoles.includes(user.role)) {
+        return res.status(403).json({ success: false, message: "Acesso negado para o seu perfil." });
       }
       if (user.mustChangePassword) {
         return res.status(403).json({

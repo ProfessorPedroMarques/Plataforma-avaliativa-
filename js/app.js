@@ -311,9 +311,11 @@ const StudentArea = {
     const view = mountTabs(this, [
       { key: "inicio", label: "Início", icon: "home", section: "Aluno" },
       { key: "envios", label: "Enviar documentos", icon: "upload" },
+      { key: "desempenho", label: "Meu desempenho", icon: "chart" },
       { key: "notas", label: "Notas e feedback", icon: "award" }
     ]);
     if (this.tab === "envios") this.envios(view);
+    else if (this.tab === "desempenho") Desempenho.view(view);
     else if (this.tab === "notas") this.notas(view);
     else this.inicio(view);
   },
@@ -342,8 +344,9 @@ const StudentArea = {
           ${stat("Projetos", acts.length)}
           ${stat("Envios pendentes", pend.length, pend.length ? "dentro do prazo" : "nada pendente", "t-yellow")}
           ${stat("Notas publicadas", grades.length, "", "t-blue")}
-          ${stat("Média geral (0 a 10)", media === null ? "—" : num(media), grades.length > 1 ? `média de ${grades.length} projetos` : "", "t-green")}
+          ${stat("Média por pontos (0 a 10)", media === null ? "—" : num(media), grades.length > 1 ? `média de ${grades.length} projetos` : "", "t-green")}
         </div>
+        <div style="margin-top:16px">${alertBox("info", 'A nota final de cada atividade, com o cálculo completo, fica em <a href="#" onclick="StudentArea.go(\'desempenho\');return false">Meu desempenho</a>.')}</div>
         ${pend.length ? `<div style="margin-top:16px">${alertBox("warn", `<b>${pend.length} envio(s) pendente(s).</b> ${pend.map(a => `${esc(a.title)} (${prazo(a.dueDate)})`).join(" · ")}`)}</div>` : ""}
         <div class="grid cols-2-1" style="margin-top:16px">
           <div class="card"><div class="card-head"><h3>${icon("folder")} Meus projetos</h3></div>
@@ -457,7 +460,7 @@ const StudentArea = {
   async notas(view) {
     await guard(async () => {
       const grades = await api.stGrades();
-      view.innerHTML = pageHead("Notas e feedback", "Veja a nota que cada professor deu (documentos e apresentação) e a sua média geral de 0 a 10. As notas aparecem aqui depois de publicadas pelos professores.")
+      view.innerHTML = pageHead("Notas e feedback", "Veja a nota que cada professor deu (documentos e apresentação) e a sua média por pontos de 0 a 10. A nota final consolidada fica em Meu desempenho.")
         + (grades.length ? grades.map(g => `<div class="grade-card">
               <div class="gc-head"><div><div class="title">${esc(g.activity?.title || "Avaliação")}</div>
                 <div class="sub">${g.group ? "Grupo " + esc(g.group.name) + " · " : ""}publicada em ${fmtDay(g.publishedAt)} ${pill(g.status)}</div></div>
@@ -704,7 +707,7 @@ const TeacherArea = {
         ${published ? `<div style="margin-top:12px">${alertBox("warn", "Esta nota já foi publicada. Para alterar, informe a justificativa (fica registrada no histórico).")}</div>` : ""}
         <h4 class="sec-h">${icon("criteria", "sm")} Critérios da apresentação</h4>
         <div class="table-wrap"><table class="sheet stack"><thead><tr><th>Critério</th><th class="num">Pontuação máx.</th><th class="num">Peso</th><th class="num">Nota atribuída</th></tr></thead><tbody>
-          ${ctx.criteria.map(c => `<tr><td><b>${esc(c.title)}</b>${c.description ? `<div class="cell-sub">${esc(c.description)}</div>` : ""}</td>
+          ${ctx.criteria.map(c => `<tr><td><b>${esc(c.title)}</b>${c.description ? `<div class="cell-sub">${esc(c.description)}</div>` : ""}${c.guidance ? `<div class="cell-sub">Orientação: ${esc(c.guidance)}</div>` : ""}</td>
             <td class="num" data-label="Pontuação máx.">${num(c.maxPoints)}</td><td class="num" data-label="Peso">${num(c.weight)}</td>
             <td class="num" data-label="Nota atribuída"><input type="number" class="pin" data-c="${c.id}" data-w="${c.weight}" data-m="${c.maxPoints}" min="0" max="${c.maxPoints}" step="0.25" value="${c.score ?? ""}" placeholder="0 a ${num(c.maxPoints)}" aria-label="Nota de ${esc(c.title)}"></td></tr>`).join("")}
         </tbody></table></div>
@@ -750,10 +753,16 @@ const AdminArea = {
       { key: "cadastros", label: "Professores e alunos", icon: "id", section: "Cadastros" },
       { key: "grupos", label: "Grupos", icon: "users" },
       { key: "documentos", label: "Atividades e documentos", icon: "file", section: "Avaliação" },
-      { key: "apresentacao", label: "Apresentação: critérios e banca", icon: "presentation" }
+      { key: "apresentacao", label: "Apresentação: critérios e banca", icon: "presentation" },
+      { key: "criterios", label: "Critérios avaliativos", icon: "criteria" },
+      { key: "consolidacao", label: "Relatórios e notas finais", icon: "chart", section: "Resultados" },
+      { key: "auditoria", label: "Auditoria", icon: "history" }
     ]);
     if (this.tab === "documentos") this.documentos(view);
     else if (this.tab === "apresentacao") this.apresentacao(view);
+    else if (this.tab === "criterios") Criterios.view(view);
+    else if (this.tab === "consolidacao") Consolidacao.view(view);
+    else if (this.tab === "auditoria") Auditoria.view(view);
     else if (this.tab === "grupos") this.grupos(view);
     else if (this.tab === "cadastros") this.cadastros(view);
     else this.visao(view);
@@ -923,7 +932,7 @@ const AdminArea = {
       : `<p class="muted">Nenhum critério de ${part === "DOCUMENT" ? "documento" : "apresentação"}.</p>`;
   },
   addCritForm(a, part) {
-    if (a.criteriaLocked) return `<p class="help">${icon("lock", "sm")} Já existem notas lançadas com estes critérios; não é mais possível alterá-los.</p>`;
+    if (a.criteriaLocked) return `<p class="help">${icon("lock", "sm")} Já existem notas lançadas. Para editar ou retirar um critério, use <a href="#" onclick="Criterios.type='documents';Criterios.activityId='${a.id}';AdminArea.go('criterios');return false">Critérios avaliativos</a>.</p>`;
     return `<div class="row crit-row" style="margin-top:8px"><input id="nc-${part}-${a.id}" class="cr-t" placeholder="Novo critério">
       <input id="nm-${part}-${a.id}" class="cr-m" type="number" min="0.5" step="0.5" value="10" title="Nota máxima">
       <button class="btn sm secondary" style="flex:0 0 auto" onclick="AdminArea.addCrit('${a.id}','${part}')">Adicionar</button></div>`;
@@ -990,11 +999,11 @@ const AdminArea = {
       this._teachers = teachers; this._pcrit = criteria;
       const row = (c, i) => `<tr class="${c.active ? "" : "inactive"}">
           <td class="nowrap"><button class="btn sm ghost icon" title="Subir" aria-label="Subir" ${i === 0 ? "disabled" : ""} onclick="AdminArea.movePres(${i},-1)">${icon("up", "sm")}</button> <button class="btn sm ghost icon" title="Descer" aria-label="Descer" ${i === criteria.length - 1 ? "disabled" : ""} onclick="AdminArea.movePres(${i},1)">${icon("down", "sm")}</button></td>
-          <td><b>${esc(c.title)}</b>${c.description ? `<div class="cell-sub">${esc(c.description)}</div>` : ""}</td>
+          <td><b>${esc(c.title)}</b>${c.description ? `<div class="cell-sub">${esc(c.description)}</div>` : ""}${c.guidance ? `<div class="cell-sub">Orientação: ${esc(c.guidance)}</div>` : ""}</td>
           <td class="num">${num(c.maxPoints)}</td><td class="num">${num(c.weight)}</td>
-          <td><label class="check"><input type="checkbox" ${c.active ? "checked" : ""} onchange="AdminArea.togglePres('${c.id}',this.checked)"> ${c.active ? "ativo" : "inativo"}</label></td>
+          <td><label class="check"><input type="checkbox" data-pt="${c.id}" ${c.active ? "checked" : ""} onchange="AdminArea.togglePres('${c.id}',this.checked)"> ${c.active ? "ativo" : "inativo"}</label></td>
           <td class="num nowrap"><button class="btn sm ghost" onclick="AdminArea.editPres('${c.id}')">Editar</button>
-            <button class="btn sm danger" onclick="AdminArea.delPres('${c.id}',${js(c.title)},${c.used})">Excluir</button></td></tr>`;
+            <button class="btn sm danger" onclick="AdminArea.delPres('${c.id}',${js(c.title)})">Excluir</button></td></tr>`;
       view.innerHTML = pageHead("Apresentação: critérios e banca", "Os critérios da apresentação são independentes dos critérios dos documentos. Os critérios ativos aparecem automaticamente para os professores da banca, que avaliam cada aluno individualmente.")
         + `<div class="card"><div class="card-head"><h3>${icon("criteria")} Critérios de Avaliação da Apresentação</h3><span class="meta">nota máxima da apresentação: <b>${num(maxScore)}</b></span></div>
           ${criteria.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Ordem</th><th>Critério / orientação ao avaliador</th><th class="num">Pontuação máx.</th><th class="num">Peso</th><th>Situação</th><th></th></tr></thead>
@@ -1003,9 +1012,10 @@ const AdminArea = {
           <form id="fpc"><div class="row"><div style="flex:2"><label class="muted" for="pct">Nome do critério</label><input id="pct" required placeholder="ex.: Domínio do conteúdo apresentado"></div>
             <div><label class="muted" for="pcm">Pontuação máxima</label><input id="pcm" type="number" min="0.5" step="0.5" value="10" required></div>
             <div><label class="muted" for="pcw">Peso</label><input id="pcw" type="number" min="0.1" step="0.1" value="1" required></div></div>
-            <div class="field" style="margin-top:12px"><label for="pcd">Descrição / orientação ao avaliador (opcional)</label><input id="pcd" placeholder="ex.: Explica o projeto com segurança e responde às perguntas da banca"></div>
+            <div class="field" style="margin-top:12px"><label for="pcd">Descrição (opcional)</label><input id="pcd" placeholder="ex.: Explica o projeto com segurança e responde às perguntas da banca"></div>
+            <div class="field"><label for="pcg">Orientação ao avaliador (opcional)</label><input id="pcg"></div>
             <div class="form-foot"><button class="btn">Cadastrar critério</button><label class="check"><input type="checkbox" id="pca" checked> Ativo (aparece para os professores)</label></div></form>
-          <p class="help" style="margin-top:12px">Nota individual da apresentação = soma de (nota × peso) dos critérios ativos. Com mais de um professor na banca, vale a média das avaliações. Critérios já usados em avaliações não mudam de pontuação nem de peso; ao excluir, saem das telas, mas o histórico é mantido.</p>
+          <p class="help" style="margin-top:12px">Nota individual da apresentação = soma de (nota × peso) dos critérios ativos. Com mais de um professor na banca, vale a média das avaliações. Se o critério já tem notas, você vê o impacto antes de confirmar qualquer mudança; as notas dadas e o histórico são mantidos.</p>
         </div>
         <h4 class="sec-h">${icon("users", "sm")} Banca de cada atividade</h4>
         ${acts.length ? `<div class="grid cols-2">${acts.map(a => `<div class="card"><div class="card-head"><h3>${esc(a.title)}</h3><span class="meta">final máx. = ${num(a.documentMax)} + ${num(maxScore)} = <b>${num(a.documentMax + maxScore)}</b></span></div>
@@ -1013,7 +1023,8 @@ const AdminArea = {
               <button class="btn sm secondary" style="margin-top:10px" onclick="AdminArea.saveTeachers('${a.id}','presentation')">Salvar banca</button></div>`).join("")}</div>`
           : emptyBox("Cadastre primeiro uma atividade em Atividades e documentos.", "folder")}`;
       $("#fpc").onsubmit = (e) => { e.preventDefault(); guard(async () => {
-        await api.adPresCreate({ title: $("#pct").value.trim(), description: $("#pcd").value.trim(), maxPoints: Number($("#pcm").value), weight: Number($("#pcw").value), active: $("#pca").checked });
+        if ($("#pca").checked && !Criterios.confirmNew(criteria.some(c => c.used))) return;
+        await api.adPresCreate({ title: $("#pct").value.trim(), description: $("#pcd").value.trim(), guidance: $("#pcg").value.trim(), maxPoints: Number($("#pcm").value), weight: Number($("#pcw").value), active: $("#pca").checked });
         toast("Critério cadastrado."); this.apresentacao(view);
       }); };
     });
@@ -1025,28 +1036,10 @@ const AdminArea = {
       await api.adPresOrder(ids); this.render();
     });
   },
-  togglePres(id, active) { guard(async () => { await api.adPresUpdate(id, { active }); toast(active ? "Critério ativado." : "Critério desativado (não aparece para os professores)."); this.render(); }); },
-  editPres(id) {
-    const c = this._pcrit.find(x => x.id === id); if (!c) return;
-    openModal("Editar critério", `
-      <div class="field"><label for="ept">Nome</label><input id="ept" value="${esc(c.title)}"></div>
-      <div class="field"><label for="epd">Descrição / orientação ao avaliador</label><input id="epd" value="${esc(c.description || "")}"></div>
-      <div class="row"><div><label class="muted" for="epm">Pontuação máxima</label><input id="epm" type="number" min="0.5" step="0.5" value="${c.maxPoints}" ${c.used ? "disabled" : ""}></div>
-        <div><label class="muted" for="epw">Peso</label><input id="epw" type="number" min="0.1" step="0.1" value="${c.weight}" ${c.used ? "disabled" : ""}></div></div>
-      ${c.used ? `<p class="help">${icon("lock", "sm")} Já usado em avaliações: pontuação máxima e peso não podem mudar.</p>` : ""}
-      <div style="margin-top:16px"><button class="btn" id="eps">${icon("save")} Salvar</button></div>`);
-    $("#eps").onclick = () => guard(async () => {
-      const body = { title: $("#ept").value.trim(), description: $("#epd").value.trim() };
-      if (!c.used) { body.maxPoints = Number($("#epm").value); body.weight = Number($("#epw").value); }
-      await api.adPresUpdate(id, body); toast("Critério atualizado."); closeModal(); this.render();
-    });
-  },
-  delPres(id, title, used) {
-    guard(async () => {
-      if (!confirm(used ? `"${title}" já foi usado em avaliações. Ele sairá das telas, mas as notas já dadas ficam no histórico. Continuar?` : `Excluir o critério "${title}"?`)) return;
-      await api.adPresDelete(id); toast("Critério excluído."); this.render();
-    });
-  },
+  // Mesmo fluxo de Critérios avaliativos: prévia do impacto, motivo e confirmação.
+  togglePres(id, active) { const c = this._pcrit.find(x => x.id === id); Criterios.change("presentation", id, { active }, c.title, () => this.render()).then(() => { const i = $(`[data-pt="${id}"]`); if (i) i.checked = c.active; }); },
+  editPres(id) { const c = this._pcrit.find(x => x.id === id); if (c) Criterios.edit("presentation", c, c.used, () => this.render()); },
+  delPres(id, title) { Criterios.change("presentation", id, { remove: true }, title, () => this.render()); },
 
   addCrit(activityId, part) {
     guard(async () => {

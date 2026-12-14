@@ -74,7 +74,12 @@ function normalizeCriteria(list, scope) {
     const maxPoints = Number(c?.maxPoints);
     if (!title) throw new HttpError(400, `Informe o nome do critério ${i + 1}.`);
     if (!Number.isFinite(maxPoints) || maxPoints <= 0 || maxPoints > 1000) throw new HttpError(400, `Nota máxima inválida no critério "${title}".`);
-    return { title, description: c.description ? String(c.description).trim() : null, maxPoints, weight: 1, required: true, active: true, scope };
+    const weight = c.weight === undefined || c.weight === null || c.weight === "" ? 1 : Number(c.weight);
+    if (!Number.isFinite(weight) || weight <= 0 || weight > 100) throw new HttpError(400, `Peso inválido no critério "${title}".`);
+    return {
+      title, description: c.description ? String(c.description).trim() : null, guidance: c.guidance ? String(c.guidance).trim() : null,
+      maxPoints, weight, required: true, active: true, scope
+    };
   });
 }
 
@@ -249,7 +254,7 @@ export async function removeCriterion(adminId, activityId, criterionId) {
   const { map } = await ensureOwnVersion(activityId, adminId);
   const targetId = map ? map.get(criterionId) : criterionId;
   await prisma.criterion.delete({ where: { id: targetId } });
-  return getActivity(activityId);
+  return { activity: await getActivity(activityId), removed: { title: criterion.title, weight: Number(criterion.weight), maxPoints: Number(criterion.maxPoints) } };
 }
 
 export async function setStatus(id, status) {

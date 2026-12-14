@@ -65,6 +65,12 @@ export async function listStudents() {
   }));
 }
 
+// Grupo atual do aluno, para a auditoria registrar o vínculo anterior e o novo.
+export async function groupOfStudent(studentId) {
+  const m = await prisma.groupMember.findFirst({ where: { studentId }, include: { group: { select: { id: true, name: true } } } });
+  return m ? { groupId: m.group.id, group: m.group.name } : null;
+}
+
 // Coloca o aluno em um grupo (ou tira de todos, com groupId vazio).
 // Um aluno participa de no máximo um grupo do curso.
 export async function setStudentGroup(studentId, groupId) {

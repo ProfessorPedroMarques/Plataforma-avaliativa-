@@ -1,5 +1,7 @@
 import * as teacherService from "../services/teacherService.js";
 import * as presentation from "../services/presentationService.js";
+import * as criteria from "../services/criteriaService.js";
+import { presentationScores } from "../services/scoreSnapshot.js";
 import { recordAudit } from "../services/auditService.js";
 import { ok, created } from "../utils/http.js";
 
@@ -9,21 +11,21 @@ export async function listCriteria(req, res) {
 }
 export async function createCriterion(req, res) {
   const data = await presentation.createCriterion(req.user.id, req.body || {});
-  await recordAudit({ actorUserId: req.user.id, action: "CREATE", entity: "PresentationCriterion", details: { title: req.body?.title } });
+  await recordAudit({ actorUserId: req.user.id, action: "CREATE", entity: "PresentationCriterion", details: { title: req.body?.title, after: data.criteria.find(c => c.title === String(req.body?.title || "").trim()) } });
   return created(res, data, "Critério de apresentação cadastrado.");
 }
 export async function updateCriterion(req, res) {
-  const data = await presentation.updateCriterion(req.params.id, req.body || {});
-  await recordAudit({ actorUserId: req.user.id, action: "UPDATE", entity: "PresentationCriterion", entityId: req.params.id });
-  return ok(res, data, "Critério atualizado.");
+  // Mesmas regras (impacto, confirmação, auditoria) do Gerenciamento de critérios.
+  await criteria.updateCriterion(req.user.id, "presentation", req.params.id, req.body || {});
+  return ok(res, await presentation.listCriteria(), "Critério atualizado.");
 }
 export async function deleteCriterion(req, res) {
-  const data = await presentation.deleteCriterion(req.params.id);
-  await recordAudit({ actorUserId: req.user.id, action: data.archived ? "ARCHIVE" : "DELETE", entity: "PresentationCriterion", entityId: req.params.id });
-  return ok(res, data, data.archived ? "Critério removido das telas (mantido no histórico porque já foi usado em avaliações)." : "Critério excluído.");
+  const { archived } = await criteria.deleteCriterion(req.user.id, "presentation", req.params.id, req.body || {});
+  return ok(res, { ...(await presentation.listCriteria()), archived }, archived ? "Critério removido das telas (mantido no histórico porque já foi usado em avaliações)." : "Critério excluído.");
 }
 export async function reorderCriteria(req, res) {
-  return ok(res, await presentation.reorderCriteria(req.body?.ids), "Ordem atualizada.");
+  await criteria.reorderCriteria(req.user.id, "presentation", req.body?.ids);
+  return ok(res, await presentation.listCriteria(), "Ordem atualizada.");
 }
 
 // ---------- PROFESSOR: avaliação individual ----------
@@ -37,7 +39,11 @@ export async function openStudent(req, res) {
 }
 export async function saveStudent(req, res) {
   const teacher = await teacherService.getTeacherByUser(req.user.id);
-  const data = await presentation.saveStudent(teacher, req.params.activityId, req.params.studentId, req.body || {});
-  await recordAudit({ actorUserId: req.user.id, action: "SAVE_PRESENTATION", entity: "Student", entityId: req.params.studentId, details: { activityId: req.params.activityId, teacherId: teacher.id } });
+  const { activityId, studentId } = req.params;
+  const before = await presentationScores(activityId, studentId, teacher.id);
+  const data = await presentation.saveStudent(teacher, activityId, studentId, req.body || {});
+  await recordAudit({ actorUserId: req.user.id, action: "SAVE_PRESENTATION", entity: "Student", entityId: studentId, details: {
+    activityId, teacherId: teacher.id, before, after: await presentationScores(activityId, studentId, teacher.id),
+    ...(req.body?.justification ? { justification: String(req.body.justification) } : {}) } });
   return ok(res, data, "Avaliação da apresentação salva.");
 }
