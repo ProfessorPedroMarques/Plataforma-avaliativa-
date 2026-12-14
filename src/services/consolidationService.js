@@ -249,6 +249,29 @@ export async function overview(filter = {}) {
   };
 }
 
+// Resultado final por grupo, juntando todas as atividades (relatório em PDF):
+//   média final do aluno   = soma de todas as notas individuais recebidas ÷ quantidade
+//   nota geral do grupo    = soma de todas as notas da documentação ÷ quantidade
+// Só avaliações concluídas. `partial` = algum professor ainda não concluiu uma avaliação já iniciada.
+export function finalSummary(activities) {
+  const groups = new Map();
+  for (const g of activities.flatMap(a => a.groups)) {
+    if (!groups.has(g.id)) groups.set(g.id, { id: g.id, name: g.name, grades: [], partial: false, students: new Map() });
+    const out = groups.get(g.id), d = g.documents;
+    if (d.evaluations.length) out.grades.push(...d.evaluations.map(e => e.grade));
+    else if (d.grade !== null) out.grades.push(d.grade); // nota anterior ao registro por professor
+    if (d.grade !== null && d.pendingTeachers.length) out.partial = true;
+    for (const s of g.students) {
+      if (!out.students.has(s.id)) out.students.set(s.id, { id: s.id, name: s.name, grades: [], partial: false });
+      const x = out.students.get(s.id);
+      x.grades.push(...s.evaluations.map(e => e.grade));
+      if (s.evaluations.length && s.pendingTeachers.length) x.partial = true;
+    }
+  }
+  const close = ({ grades, ...rest }) => ({ ...rest, count: grades.length, grade: average(grades) });
+  return [...groups.values()].map(g => ({ ...close(g), students: [...g.students.values()].map(close) }));
+}
+
 // Diferença entre a regra original da plataforma e uma regra proposta, aluno por aluno.
 export async function previewRule(body) {
   const rule = parseRule(body);

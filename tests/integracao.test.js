@@ -4,6 +4,7 @@ import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import bcrypt from "bcryptjs";
 import { start, stop, login, prisma, pdfText } from "./helpers.js";
+const { finalSummary } = await import("../src/services/consolidationService.js"); // depois do helpers (banco temporário)
 
 const PASS = "Senha-de-teste-1";
 const u = {}; // clientes HTTP por pessoa
@@ -362,29 +363,43 @@ test("critério novo não reabre notas publicadas", async () => {
 
 const fmt = (n) => Number(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-test("PDF geral: todos os valores conferem com o banco", async () => {
+test("PDF geral: só a média final de cada aluno e a nota do grupo pela documentação", async () => {
   const r = await u.admin.get("/api/admin/reports/grades.pdf");
   assert.equal(r.status, 200);
   assert.equal(r.pdf.subarray(0, 5).toString(), "%PDF-");
   const text = pdfText(r.pdf);
-  const { activities: [a], summary } = (await u.admin.get("/api/admin/consolidation")).data;
-  for (const t of ["Relatório de consolidação de notas", "E.E. Coronel Ary Gomes", "TCC Final", "Página 1 de 1", String(summary.evaluationsDone)]) assert.ok(text.includes(t), `faltou: ${t}`);
-  for (const g of a.groups) {
-    for (const v of [g.documents.grade, g.presentation.grade, g.groupGrade]) assert.ok(text.includes(fmt(v)), `${g.name}: ${v}`);
-    for (const s of g.students) {
-      assert.ok(text.includes(s.name));
-      for (const v of [s.average, s.finalGrade, ...s.evaluations.map(e => e.grade)]) assert.ok(text.includes(fmt(v)), `${s.name}: ${v}`);
+  for (const t of ["Relatório final de notas", "E.E. Coronel Ary Gomes", "Página 1 de 1"]) assert.ok(text.includes(t), `faltou: ${t}`);
+  // Confere com as notas lidas direto do banco.
+  const mean = (list) => Math.round(list.reduce((s, e) => s + Math.round(Number(e.score) / Number(e.maxScore) * 1000), 0) / list.length) / 100;
+  const groups = await prisma.studentGroup.findMany({ include: { members: { include: { student: { include: { user: true } } } } } });
+  for (const g of groups) {
+    const docs = await prisma.documentEvaluation.findMany({ where: { complete: true, submission: { groupId: g.id } } });
+    assert.ok(text.includes(`(documentação): ${fmt(mean(docs))}`), `${g.name}: ${mean(docs)}`);
+    for (const m of g.members) {
+      const evals = await prisma.presentationEvaluation.findMany({ where: { complete: true, studentId: m.studentId } });
+      const line = text.slice(text.indexOf(m.student.user.name)).split("\n")[1];
+      assert.equal(line.replace(" *", ""), evals.length ? fmt(mean(evals)) : "Pendente", m.student.user.name);
     }
   }
+  for (const t of ["Paula", "Raul", "Memória de cálculo"]) assert.ok(!text.includes(t), `não deveria citar: ${t}`);
+});
+
+test("a média final junta as notas de todas as atividades e pendência não vira zero", () => {
+  const ev = (...l) => l.map(g => ({ grade: g }));
+  const act = (docs, notes, pendingTeachers = []) => ({ groups: [{ id: "g", name: "G", documents: { evaluations: ev(...docs), grade: docs.length ? 1 : null, pendingTeachers: [] },
+    students: [{ id: "a", name: "A", evaluations: ev(...notes), pendingTeachers }, { id: "b", name: "B", evaluations: [], pendingTeachers: ["P"] }] }] });
+  const [g] = finalSummary([act([], [8, 9]), act([7, 8], []), act([6], [10], ["P"])]);
+  assert.equal(g.grade, 7);                 // (7 + 8 + 6) ÷ 3
+  assert.equal(g.students[0].grade, 9);     // (8 + 9 + 10) ÷ 3
+  assert.equal(g.students[0].partial, true);
+  assert.deepEqual([g.students[1].grade, g.students[1].partial], [null, false]);
 });
 
 test("PDF por grupo e por aluno trazem só o escopo pedido", async () => {
   const group = pdfText((await u.admin.get(`/api/admin/reports/grades.pdf?groupId=${id.g1}`)).pdf);
-  assert.ok(group.includes("Ana Souza") && group.includes("Memória de cálculo") && !group.includes("Caio Reis"));
+  assert.ok(group.includes("Ana Souza") && group.includes("Bruno Lima") && !group.includes("Caio Reis"));
   const student = pdfText((await u.admin.get(`/api/admin/reports/grades.pdf?studentId=${id.ana}`)).pdf);
-  const bruno = (await groupOf("Grupo Um")).students.find(s => s.name === "Bruno Lima");
-  assert.ok(student.includes("Aluno: Ana Souza"));
-  assert.ok(!student.includes("Bruno Lima: média individual") && !student.includes(fmt(bruno.finalGrade)));
+  assert.ok(student.includes("Aluno: Ana Souza") && !student.includes("Bruno Lima"));
   assert.equal((await u.admin.get("/api/admin/reports/grades.pdf?groupId=nao-existe")).status, 404);
 });
 
