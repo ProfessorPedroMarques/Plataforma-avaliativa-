@@ -182,7 +182,7 @@ export async function overview() {
     prisma.teacher.count(),
     prisma.studentGroup.findMany({ where: { classId: course.classId }, select: { id: true, _count: { select: { members: true } } } }),
     prisma.presentationCriterion.count({ where: { active: true, archived: false } }),
-    prisma.activity.findMany({ orderBy: { createdAt: "desc" }, include: { evaluators: { select: { documents: true, presentation: true } } } })
+    prisma.activity.findMany({ where: { status: { not: "ARCHIVED" } }, orderBy: { createdAt: "desc" }, include: { evaluators: { select: { documents: true, presentation: true } } } })
   ]);
   const studentIds = students.map(s => s.id);
   const rows = [];

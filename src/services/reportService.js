@@ -14,14 +14,14 @@ const LOGO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const INSTITUTION = "E.E. Coronel Ary Gomes";
 const PROGRAM = "Programa Ensino Integral";
 const COLOR = { purple: "#3A2160", yellow: "#F0A830", text: "#1B1722", muted: "#5E5869", line: "#DEDBE5", head: "#F4F0F9", warn: "#9A6200" };
-const MARGIN = 46;
+const MARGIN = 40;
 
 const grade = (n) => (n === null || n === undefined ? "Pendente" : Number(n).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const plain = (n) => Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
 // O servidor de produção roda em UTC: fixa o horário da escola.
 const dateTime = (d) => new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" });
 const slug = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 60) || "relatorio";
-const STATUS = { PENDING: "Pendente", READY: "Pronta para publicar", PUBLISHED: "Publicada", OUTDATED: "Publicada (desatualizada)" };
+const STATUS = { PENDING: "Pendente", READY: "Pronta para publicar", PUBLISHED: "Publicada", OUTDATED: "Desatualizada" };
 
 async function load({ activityId, groupId, studentId }) {
   if (!studentId) {
@@ -49,162 +49,164 @@ export async function buildGradesReport(filter = {}) {
   return { buffer: Buffer.concat(chunks), filename: `notas-${scope === "geral" ? "geral" : `${scope}-${slug(name)}`}-${day}.pdf`, scope };
 }
 
+// Formato compacto: sem capa, uma tabela por grupo e uma linha por aluno, com as mesmas colunas
+// em todos os grupos da atividade. A memória de cálculo detalhada sai só nos PDFs de grupo e de aluno.
 function render(doc, { data, scope, name, studentId, generatedAt }) {
   const width = doc.page.width - MARGIN * 2;
-  const bottom = () => doc.page.height - MARGIN - 26;
+  const bottom = () => doc.page.height - MARGIN - 18;
+  const newPage = () => { doc.addPage(); doc.y = MARGIN + 12; };
   const room = (h) => { if (doc.y + h > bottom()) newPage(); };
-  const newPage = () => { doc.addPage(); doc.y = MARGIN + 34; };
-  const text = (t, { size = 10, color = COLOR.text, bold = false, gap = 4, indent = 0 } = {}) => {
-    doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(size);
-    room(Math.min(doc.heightOfString(t, { width: width - indent }), 200));
-    doc.fillColor(color).text(t, MARGIN + indent, doc.y, { width: width - indent });
+  const font = (bold, size) => doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(size);
+  const text = (t, { size = 8.5, color = COLOR.text, bold = false, gap = 3 } = {}) => {
+    font(bold, size);
+    room(doc.heightOfString(t, { width }));
+    doc.fillColor(color).text(t, MARGIN, doc.y, { width });
     doc.y += gap;
   };
-  const title = (t, keep = 90) => { room(keep); doc.y += 8; text(t, { size: 14, color: COLOR.purple, bold: true, gap: 6 }); };
-  const subtitle = (t, keep = 70) => { room(keep); doc.y += 6; text(t, { size: 11, color: COLOR.purple, bold: true, gap: 4 }); };
-
-  // cols: [{ label, w (fração), align }]; rows: matriz de textos. Repete o cabeçalho ao quebrar a página.
-  const table = (cols, rows, { boldLast = false } = {}) => {
-    const widths = cols.map(c => c.w * width), pad = 5;
-    const line = (cells, head) => {
-      doc.fontSize(9);
-      const font = (i) => head || (boldLast && i === cells.length - 1) ? "Helvetica-Bold" : "Helvetica";
-      const h = Math.max(...cells.map((c, i) => doc.font(font(i)).heightOfString(String(c), { width: widths[i] - pad * 2 }))) + pad * 2;
-      if (doc.y + h > bottom()) { newPage(); if (!head) line(cols.map(c => c.label), true); }
-      const y = doc.y;
-      if (head) doc.rect(MARGIN, y, width, h).fill(COLOR.head);
-      let x = MARGIN;
-      cells.forEach((c, i) => {
-        doc.font(font(i)).fillColor(head ? COLOR.purple : c === "Pendente" ? COLOR.warn : COLOR.text)
-          .text(String(c), x + pad, y + pad, { width: widths[i] - pad * 2, align: cols[i].align || "left" });
-        x += widths[i];
-      });
-      doc.moveTo(MARGIN, y + h).lineTo(MARGIN + width, y + h).lineWidth(0.5).strokeColor(COLOR.line).stroke();
-      doc.y = y + h;
-    };
-    line(cols.map(c => c.label), true);
-    rows.forEach(r => line(r, false));
-    doc.y += 8;
+  // Encolhe o texto até caber em uma linha (nomes compridos não aumentam a altura da tabela).
+  const oneLine = (t, w, bold, size) => {
+    font(bold, size);
+    if (doc.widthOfString(t) <= w) return t;
+    let s = t;
+    while (s.length > 1 && doc.widthOfString(`${s}…`) > w) s = s.slice(0, -1);
+    return `${s.trimEnd()}…`;
+  };
+  const ROW = 15, PAD = 4;
+  const short = (n) => n === null ? "-" : grade(n);
+  const row = (cols, cells, { head = false } = {}) => {
+    const y = doc.y;
+    if (head) doc.rect(MARGIN, y, width, ROW).fill(COLOR.head);
+    let x = MARGIN;
+    cells.forEach((c, i) => {
+      const bold = head || cols[i].bold, w = cols[i].w * width;
+      const t = oneLine(String(c), w - PAD * 2, bold, 8.5);
+      doc.fillColor(head ? COLOR.purple : c === "Pendente" ? COLOR.warn : COLOR.text)
+        .text(t, x + PAD, y + 4, { width: w - PAD * 2 + 1, align: cols[i].align || "left", lineBreak: false });
+      x += w;
+    });
+    doc.moveTo(MARGIN, y + ROW).lineTo(MARGIN + width, y + ROW).lineWidth(0.5).strokeColor(COLOR.line).stroke();
+    doc.y = y + ROW;
   };
 
-  const { activities, summary, rule, ruleText, rounding } = data;
-  const first = activities[0]?.activity;
+  const { activities, summary, rule, ruleText } = data;
+  const detailed = scope !== "geral";
 
-  // ------------------------------ Capa ------------------------------
-  doc.rect(0, 0, doc.page.width, 12).fill(COLOR.purple).rect(0, 12, doc.page.width, 4).fill(COLOR.yellow);
-  doc.image(LOGO, (doc.page.width - 190) / 2, 92, { width: 190 });
-  doc.y = 300;
-  const center = (t, size, color, bold, gap) => { doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(size).fillColor(color).text(t, MARGIN, doc.y, { width, align: "center" }); doc.y += gap; };
-  center("Relatório de consolidação de notas", 24, COLOR.purple, true, 6);
-  center(scope === "geral" ? "Todos os grupos" : scope === "grupo" ? `Grupo: ${name}` : `Aluno: ${name}`, 13, COLOR.muted, false, 34);
-  const evaluators = new Map();
-  for (const a of activities) for (const t of a.activity.teachers) {
-    const e = evaluators.get(t.name) || { documents: false, presentation: false };
-    evaluators.set(t.name, { documents: e.documents || t.documents, presentation: e.presentation || t.presentation });
+  // ------------------------------ Título ------------------------------
+  doc.rect(0, 0, doc.page.width, 8).fill(COLOR.purple).rect(0, 8, doc.page.width, 3).fill(COLOR.yellow);
+  doc.image(LOGO, MARGIN, 24, { fit: [88, 46] });
+  font(true, 15).fillColor(COLOR.purple).text("Relatório de consolidação de notas", MARGIN + 102, 27, { width: width - 102 });
+  font(false, 9).fillColor(COLOR.muted)
+    .text(`${scope === "geral" ? "Todos os grupos" : scope === "grupo" ? `Grupo: ${name}` : `Aluno: ${name}`} · ${INSTITUTION} · ${PROGRAM}`, MARGIN + 102, 46, { width: width - 102 })
+    .text([activities[0]?.activity.className, activities[0] && activities[0].activity.schoolYear].filter(Boolean).join(" · ") || "Desenvolvimento de Sistemas", MARGIN + 102, 58, { width: width - 102 });
+  doc.y = 82;
+  if (scope === "geral") {
+    text(`${summary.groups} grupo(s) · ${summary.students} aluno(s) · ${summary.teachers} professor(es) · ${summary.evaluationsDone} avaliação(ões) concluída(s) · ${summary.evaluationsPending} pendente(s)`, { bold: true, gap: 4 });
   }
-  const role = (e) => [e.documents && "documentos", e.presentation && "apresentação"].filter(Boolean).join(" e ");
-  const cover = [
-    ["Instituição", `${INSTITUTION} · ${PROGRAM}`],
-    ["Curso", first?.className || "Desenvolvimento de Sistemas"],
-    ["Período letivo", first?.schoolYear || "Não informado"],
-    ["Atividades", activities.map(a => a.activity.title).join(", ") || "Nenhuma atividade em grupo"],
-    ["Professores avaliadores", [...evaluators].map(([n, e]) => `${n} (${role(e)})`).join("; ") || "Nenhum professor atribuído"],
-    ["Gerado em", `${generatedAt} (horário de Brasília)`]
-  ];
-  for (const [label, value] of cover) {
-    const y = doc.y;
-    doc.font("Helvetica-Bold").fontSize(10.5).fillColor(COLOR.purple).text(label, MARGIN + 30, y, { width: 140 });
-    const after = doc.y;
-    doc.font("Helvetica").fillColor(COLOR.text).text(value, MARGIN + 176, y, { width: width - 206 });
-    doc.y = Math.max(after, doc.y) + 9;
-  }
+  if (!rule) text("Regra de cálculo ainda não confirmada pelo administrador: a nota do grupo e a nota final aparecem como pendentes.", { color: COLOR.warn });
+  else text(`${ruleText.group}. ${ruleText.individual}. Regra confirmada por ${rule.confirmedBy} em ${dateTime(rule.confirmedAt)}.`, { size: 8, color: COLOR.muted });
+  text("Notas de 0 a 10, com 2 casas decimais. Colunas com nome de professor: nota dada ao aluno na apresentação. Traço (-) indica avaliação ainda não lançada, que não conta como zero.", { size: 8, color: COLOR.muted, gap: 2 });
 
-  // ------------------------------ Resumo ------------------------------
-  newPage();
-  title("Resumo geral");
-  table([{ label: "Indicador", w: 0.75 }, { label: "Quantidade", w: 0.25, align: "right" }], [
-    ["Grupos", summary.groups], ["Alunos em grupos", summary.students], ["Professores avaliadores", summary.teachers],
-    ["Avaliações concluídas", summary.evaluationsDone], ["Avaliações pendentes", summary.evaluationsPending]
-  ]);
-  text("Cada avaliação corresponde a um professor avaliando os documentos de um grupo ou a apresentação de um aluno.", { size: 8.5, color: COLOR.muted, gap: 8 });
-
-  title("Regra de cálculo");
-  if (!rule) text("A regra de consolidação ainda não foi confirmada pelo administrador. Por isso, a nota geral do grupo e a nota final individual aparecem como pendentes.", { color: COLOR.warn });
-  else {
-    text(ruleText.group); text(ruleText.individual);
-    text(`Regra confirmada por ${rule.confirmedBy} em ${dateTime(rule.confirmedAt)}.`, { size: 9, color: COLOR.muted });
-  }
-  text("Nota documental = média dos pontos dados pelos professores ÷ pontuação máxima × 10. Nota de apresentação do grupo = média das avaliações individuais válidas dos integrantes.", {});
-  text(rounding, { size: 9, color: COLOR.muted });
-  text("Somente avaliações concluídas entram nas médias. Avaliações pendentes não contam como zero.", { size: 9, color: COLOR.muted });
-
+  // No PDF geral, atividade sem nenhuma avaliação não ocupa espaço: é só citada no fim.
+  const started = (a) => a.groups.some(g => g.documents.grade !== null || g.presentation.count);
+  const shown = detailed ? activities : activities.filter(started);
+  const empty = activities.filter(a => !shown.includes(a));
   if (!activities.length) text("Não há atividades em grupo para apresentar.");
 
-  for (const { activity, groups } of activities) {
-    newPage();
-    title(`Atividade: ${activity.title}`);
-    subtitle("Notas por grupo");
+  for (const { activity, groups } of shown) {
+    room(60);
+    doc.y += 8;
+    text(activity.title, { size: 12, color: COLOR.purple, bold: true, gap: 4 });
     if (!groups.length) { text("Nenhum grupo cadastrado."); continue; }
-    table([{ label: "Grupo", w: 0.18 }, { label: "Integrantes", w: 0.34 }, { label: "Nota documental", w: 0.16, align: "right" }, { label: "Nota apresentação", w: 0.16, align: "right" }, { label: "Nota geral do grupo", w: 0.16, align: "right" }],
-      groups.map(g => [g.name, g.students.map(s => s.name).join(", ") || "Sem integrantes", grade(g.documents.grade), grade(g.presentation.grade), grade(g.groupGrade)]), { boldLast: true });
+
+    // Uma coluna por professor da banca, igual em todos os grupos.
+    const all = groups.flatMap(g => g.students);
+    const full = [...new Set([...activity.teachers.filter(t => t.presentation).map(t => t.name), ...all.flatMap(s => s.evaluations.map(e => e.teacher))])];
+    const firsts = full.map(n => n.split(" ")[0]);
+    const label = (n, i) => firsts.filter(f => f === firsts[i]).length > 1 ? `${firsts[i]} ${n.split(" ").slice(-1)[0]}` : firsts[i];
+    const wide = full.length <= 6; // com muitos professores, as notas vão em uma coluna só
+    const fixed = [0.11, 0.11, 0.11], nameW = wide ? Math.max(0.22, 0.4 - full.length * 0.04) : 0.24;
+    const rest = 1 - nameW - fixed.reduce((a, b) => a + b, 0);
+    const cols = [{ w: nameW }, ...(wide ? full.map(() => ({ w: rest / full.length, align: "right" })) : [{ w: rest }]),
+      { w: fixed[0], align: "right" }, { w: fixed[1], align: "right" }, { w: fixed[2], align: "right", bold: true }];
+    if (!full.length) cols[0].w = nameW + rest;
+    const head = ["Aluno", ...(wide ? full.map(label) : ["Notas dos professores"]), "Média indiv.", "Nota grupo", "Nota final"];
 
     for (const g of groups) {
       const students = studentId ? g.students.filter(s => s.id === studentId) : g.students;
-      title(`Grupo: ${g.name}`, 130);
-      text(`Situação: ${STATUS[g.status]}${g.published ? `, versão ${g.published.version} de ${dateTime(g.published.at)}` : ""}.`, { size: 9, color: COLOR.muted });
-      if (g.status === "OUTDATED") text("As notas mudaram depois da última publicação. Este relatório traz os valores atuais do banco; os alunos ainda veem a versão publicada.", { size: 9, color: COLOR.warn });
-
-      subtitle("Avaliações individuais por aluno");
-      const rows = students.flatMap(s => [
-        ...s.evaluations.map(e => [s.name, e.teacher, grade(e.grade)]), ...s.pendingTeachers.map(t => [s.name, t, "Pendente"]),
-        ...(!s.evaluations.length && !s.pendingTeachers.length ? [[s.name, "Nenhum professor", "Pendente"]] : [])
-      ]);
-      if (rows.length) table([{ label: "Aluno", w: 0.4 }, { label: "Professor", w: 0.38 }, { label: "Nota individual", w: 0.22, align: "right" }], rows);
-      else text("O grupo não tem integrantes.");
-
-      if (students.length) {
-        subtitle("Consolidação individual");
-        table([{ label: "Aluno", w: 0.34 }, { label: "Média individual dos professores", w: 0.24, align: "right" }, { label: "Nota do grupo", w: 0.2, align: "right" }, { label: "Nota final individual", w: 0.22, align: "right" }],
-          students.map(s => [s.name, grade(s.average), grade(g.groupGrade), grade(s.finalGrade)]), { boldLast: true });
+      // Grupo sem nenhuma apresentação avaliada: no geral, a linha de situação já diz tudo.
+      const list = detailed || g.presentation.count ? students : [];
+      room(34 + (list.length ? ROW * (Math.min(list.length, 5) + 1) : 0));
+      // Faixa do grupo: situação e notas do grupo em uma linha.
+      const y = doc.y;
+      font(true, 9.5).fillColor(COLOR.text).text(oneLine(g.name, width * 0.3, true, 9.5), MARGIN, y + 3, { width: width * 0.32, lineBreak: false });
+      const status = [`Documentos ${grade(g.documents.grade)}`, `Apresentação ${grade(g.presentation.grade)}`, `Nota do grupo ${grade(g.groupGrade)}`,
+        g.status !== "PENDING" && `${STATUS[g.status]}${g.published ? ` (versão ${g.published.version})` : ""}`].filter(Boolean).join(" · ");
+      const line = oneLine(status, width * 0.69, false, 8.5);
+      doc.fillColor(COLOR.muted).text(line, MARGIN + width * 0.3, y + 4, { width: width * 0.7, align: "right", lineBreak: false });
+      doc.y = y + 17;
+      if (!students.length) { text("O grupo não tem integrantes.", { color: COLOR.muted, gap: 8 }); continue; }
+      if (list.length) row(cols, head, { head: true });
+      for (const s of list) {
+        if (doc.y + ROW > bottom()) { newPage(); row(cols, head, { head: true }); }
+        const by = new Map(s.evaluations.map(e => [e.teacher, e.grade]));
+        const marks = wide ? full.map(n => by.has(n) ? grade(by.get(n)) : "-") : [s.evaluations.map(e => grade(e.grade)).join(" · ") || "-"];
+        row(cols, [s.name, ...marks, short(s.average), short(g.groupGrade), grade(s.finalGrade)]);
       }
+      doc.y += 3;
+      if (g.status === "OUTDATED") text("As notas mudaram depois da última publicação; os alunos ainda veem a versão publicada.", { size: 8, color: COLOR.warn });
+      const pending = pendingText(g, studentId);
+      if (pending) text(pending, { size: 8, color: COLOR.warn });
+      if (detailed) memory(g, students);
+      doc.y += 5;
+    }
+  }
+  if (empty.length) { doc.y += 4; text(`Sem avaliações lançadas: ${empty.map(a => a.activity.title).join(", ")}.`, { size: 8, color: COLOR.muted }); }
 
-      subtitle("Memória de cálculo");
-      const d = g.documents, p = g.presentation, small = { size: 9, gap: 3 };
-      if (d.evaluations.length) text(`Documentos: ${d.evaluations.map(e => `${e.teacher} ${plain(e.score)} de ${plain(e.max)}`).join("; ")}. ${d.evaluations.length} avaliação(ões) válida(s), média de ${plain(d.points)} ponto(s) em ${plain(d.max)} = ${grade(d.grade)}.`, small);
-      else if (d.grade !== null) text(`Documentos: ${plain(d.points)} de ${plain(d.max)} pontos = ${grade(d.grade)} (nota anterior ao registro por professor).`, small);
-      if (p.count) text(`Apresentação do grupo: média de ${p.count} avaliação(ões) individual(is) válida(s) = ${grade(p.grade)}.`, small);
-      if (g.groupGrade !== null) {
-        const [wd, wp] = rule.groupFormula === "WEIGHTS" ? [rule.documentWeight, rule.presentationWeight] : [d.max, p.max];
-        text(`Nota geral do grupo: (${grade(d.grade)} × ${plain(wd)} + ${grade(p.grade)} × ${plain(wp)}) ÷ ${plain(wd + wp)} = ${grade(g.groupGrade)}.`, small);
-      }
-      for (const s of students) {
-        if (!s.evaluations.length) continue;
-        const list = s.evaluations.map(e => grade(e.grade)).join(" + ");
-        let line = `${s.name}: média individual (${list}) ÷ ${s.evaluations.length} = ${grade(s.average)}`;
-        if (s.finalGrade !== null) line += rule.individualFormula === "GROUP_AVERAGE" ? `; nota final (${grade(s.average)} + ${grade(g.groupGrade)}) ÷ 2 = ${grade(s.finalGrade)}` : `; nota final pela regra original da plataforma = ${grade(s.finalGrade)}`;
-        text(`${line}.`, small);
-      }
-      // No relatório de um aluno, não cita pendências nominais dos colegas.
-      const others = studentId ? g.students.filter(s => s.id !== studentId).map(s => `${s.name}: `) : [];
-      const pending = g.pending.filter(t => !others.some(o => t.startsWith(o)));
-      if (pending.length < g.pending.length) pending.push("Há avaliações pendentes de outros integrantes do grupo.");
-      if (pending.length) { text("Componentes pendentes", { size: 9, bold: true, color: COLOR.warn, gap: 2 }); pending.forEach(t => text(`• ${t}`, { size: 9, gap: 2, indent: 8 })); }
+  function memory(g, students) {
+    const d = g.documents, p = g.presentation, small = { size: 8, gap: 2 };
+    if (d.grade === null && !p.count) return;
+    room(40);
+    text("Memória de cálculo", { size: 8.5, bold: true, color: COLOR.purple, gap: 2 });
+    if (d.evaluations.length) text(`Documentos: ${d.evaluations.map(e => `${e.teacher} ${plain(e.score)} de ${plain(e.max)}`).join("; ")}. Média de ${plain(d.points)} em ${plain(d.max)} = ${grade(d.grade)}.`, small);
+    else if (d.grade !== null) text(`Documentos: ${plain(d.points)} de ${plain(d.max)} pontos = ${grade(d.grade)} (nota anterior ao registro por professor).`, small);
+    if (p.count) text(`Apresentação do grupo: média de ${p.count} avaliação(ões) individual(is) = ${grade(p.grade)}.`, small);
+    if (g.groupGrade !== null) {
+      const [wd, wp] = rule.groupFormula === "WEIGHTS" ? [rule.documentWeight, rule.presentationWeight] : [d.max, p.max];
+      text(`Nota do grupo: (${grade(d.grade)} × ${plain(wd)} + ${grade(p.grade)} × ${plain(wp)}) ÷ ${plain(wd + wp)} = ${grade(g.groupGrade)}.`, small);
+    }
+    for (const s of students) {
+      if (!s.evaluations.length) continue;
+      let line = `${s.name}: média individual (${s.evaluations.map(e => grade(e.grade)).join(" + ")}) ÷ ${s.evaluations.length} = ${grade(s.average)}`;
+      if (s.finalGrade !== null) line += rule.individualFormula === "GROUP_AVERAGE" ? `; nota final (${grade(s.average)} + ${grade(g.groupGrade)}) ÷ 2 = ${grade(s.finalGrade)}` : `; nota final pela média por pontos da plataforma = ${grade(s.finalGrade)}`;
+      text(`${line}.`, small);
     }
   }
 
-  // ------------------------ Cabeçalho e rodapé ------------------------
+  // ------------------------------ Rodapé ------------------------------
   const { count } = doc.bufferedPageRange();
   for (let i = 0; i < count; i++) {
     doc.switchToPage(i);
     doc.page.margins.bottom = 0; // permite escrever no rodapé sem criar página
-    const y = doc.page.height - MARGIN;
-    if (i > 0) {
-      doc.font("Helvetica-Bold").fontSize(8.5).fillColor(COLOR.purple).text(INSTITUTION, MARGIN, 28, { width: width / 2, lineBreak: false });
-      doc.font("Helvetica").fillColor(COLOR.muted).text("Relatório de consolidação de notas", MARGIN + width / 2, 28, { width: width / 2, align: "right", lineBreak: false });
-      doc.moveTo(MARGIN, 44).lineTo(MARGIN + width, 44).lineWidth(1).strokeColor(COLOR.yellow).stroke();
-    }
-    doc.font("Helvetica").fontSize(8.5).fillColor(COLOR.muted)
-      .text(`Gerado em ${generatedAt}`, MARGIN, y, { width: width / 2, lineBreak: false })
-      .text(`Página ${i + 1} de ${count}`, MARGIN + width / 2, y, { width: width / 2, align: "right", lineBreak: false });
+    const y = doc.page.height - MARGIN + 4;
+    if (i > 0) doc.rect(0, 0, doc.page.width, 8).fill(COLOR.purple).rect(0, 8, doc.page.width, 3).fill(COLOR.yellow);
+    font(false, 8).fillColor(COLOR.muted)
+      .text(`${INSTITUTION} · Gerado em ${generatedAt} (horário de Brasília)`, MARGIN, y, { width: width * 0.7, lineBreak: false })
+      .text(`Página ${i + 1} de ${count}`, MARGIN + width * 0.7, y, { width: width * 0.3, align: "right", lineBreak: false });
   }
+}
+
+// Pendências do grupo em uma frase. No relatório de um aluno, não cita as dos colegas.
+function pendingText(g, studentId) {
+  const parts = [];
+  if (!g.documents.complete) {
+    parts.push(g.documents.pendingTeachers.length ? `documentos (${g.documents.pendingTeachers.join(", ")})`
+      : g.documents.grade === null ? "documentos (ninguém avaliou)" : "documentos (nota diferente entre os integrantes: um professor precisa salvar novamente)");
+  }
+  const mine = studentId ? g.students.filter(s => s.id === studentId) : g.students;
+  const by = new Map();
+  for (const s of mine) for (const t of s.pendingTeachers) by.set(t, (by.get(t) || 0) + 1);
+  if (by.size) parts.push(`apresentação (${[...by].map(([t, n]) => studentId ? t : `${t}: ${n} aluno(s)`).join(", ")})`);
+  else if (mine.some(s => !s.complete)) parts.push("apresentação (ninguém avaliou)");
+  if (studentId && g.students.some(s => s.id !== studentId && !s.complete)) parts.push("avaliações de outros integrantes do grupo");
+  return parts.length ? `Falta: ${parts.join("; ")}.` : "";
 }

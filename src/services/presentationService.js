@@ -6,9 +6,9 @@
 // =====================================================================
 import prisma from "../config/database.js";
 import { HttpError } from "../utils/http.js";
-import { allowedActivityIds } from "./teacherService.js";
+import { allowedActivityIds, notArchived } from "./teacherService.js";
 import { getOrCreateEvaluation } from "./evaluationService.js";
-import { activePresentationCriteria, scoreEvaluation, presentationOf, refreshResult } from "./gradeService.js";
+import { activePresentationCriteria, scoreEvaluation, presentationOf, refreshResult, syncDocumentAverage } from "./gradeService.js";
 import { recalculate } from "./recalculationService.js";
 import { calculatePresentation, toScale10 } from "../utils/rubricCalculation.js";
 
@@ -117,7 +117,8 @@ const stateOf = (result) => !result ? "NOT_STARTED"
 // Projetos (atividades) da banca do professor → grupos → integrantes, com a situação de cada aluno.
 export async function teacherProjects(teacher) {
   const ids = await allowedActivityIds(teacher, "presentation");
-  const activities = await prisma.activity.findMany({ where: { id: { in: ids.length ? ids : ["__none__"] } }, orderBy: { createdAt: "desc" } });
+  const activities = await prisma.activity.findMany({ where: { id: { in: ids.length ? ids : ["__none__"] }, ...notArchived }, orderBy: { createdAt: "desc" },
+    include: { evaluators: { select: { teacherId: true, documents: true, presentation: true, teacher: { select: { user: { select: { name: true } } } } } } } });
   const { criteria, maxScore } = await listCriteria();
   const active = criteria.filter(c => c.active);
   const out = [];
@@ -129,7 +130,14 @@ export async function teacherProjects(teacher) {
     }) : [];
     const resultBy = new Map(results.map(r => [r.studentId, r]));
     const evals = await prisma.presentationEvaluation.findMany({ where: { activityId: a.id } });
-    const row = (st) => {
+    const docEvals = await prisma.documentEvaluation.findMany({ where: { activityId: a.id }, select: { teacherId: true, complete: true, submission: { select: { groupId: true, studentId: true } } } });
+    // O que ainda impede a nota de ficar pronta para publicar.
+    const missing = (role, list) => {
+      const done = new Set(list.filter(e => e.complete).map(e => e.teacherId));
+      const names = a.evaluators.filter(e => e[role] && !done.has(e.teacherId)).map(e => e.teacher.user.name);
+      return { none: !done.size, names };
+    };
+    const row = (st, groupId) => {
       const mine = evals.find(e => e.studentId === st.id && e.teacherId === teacher.id);
       const all = evals.filter(e => e.studentId === st.id);
       const r = resultBy.get(st.id);
@@ -141,7 +149,11 @@ export async function teacherProjects(teacher) {
         presentationScore: r?.presentationScore !== null && r?.presentationScore !== undefined ? Number(r.presentationScore) : null,
         finalScore: r?.score !== null && r?.score !== undefined ? Number(r.score) : null,
         grade10: r?.score !== null && r?.score !== undefined ? toScale10(r.score, r.maxScore) : null,
-        state: stateOf(r)
+        state: stateOf(r),
+        missing: r?.finalizedAt ? null : {
+          documents: missing("documents", docEvals.filter(e => groupId ? e.submission.groupId === groupId : e.submission.studentId === st.id)),
+          presentation: missing("presentation", all)
+        }
       };
     };
     let groups = [];
@@ -150,7 +162,7 @@ export async function teacherProjects(teacher) {
         where: { classId: a.classId }, orderBy: { name: "asc" },
         include: { members: { include: { student: { include: { user: { select: { name: true } } } } } } }
       });
-      groups = gs.map(g => ({ id: g.id, name: g.name, members: g.members.map(m => row(m.student)).sort((x, y) => x.name.localeCompare(y.name)) }));
+      groups = gs.map(g => ({ id: g.id, name: g.name, members: g.members.map(m => row(m.student, g.id)).sort((x, y) => x.name.localeCompare(y.name)) }));
     } else {
       const ens = await prisma.enrollment.findMany({ where: { classId: a.classId, status: "ACTIVE" }, include: { student: { include: { user: { select: { name: true } } } } } });
       groups = [{ id: null, name: "Alunos", members: ens.map(e => row(e.student)).sort((x, y) => x.name.localeCompare(y.name)) }];
@@ -233,6 +245,8 @@ export async function saveStudent(teacher, activityId, studentId, { scores, note
       });
     }
     await scoreEvaluation(tx, ev.id, criteria);
+    // Aluno que entrou no grupo depois da avaliação dos documentos também recebe a nota do grupo.
+    if (!published && result.submissionId) await syncDocumentAverage(tx, result.id, result.submissionId);
     const fresh = await refreshResult(tx, result.id, { force: published });
     if (published) {
       await tx.gradeRevision.create({ data: { resultId: result.id, authorId: teacher.userId, previousScore: result.score, newScore: fresh.score, justification: String(justification).trim() } });

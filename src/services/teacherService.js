@@ -25,6 +25,9 @@ function allowedActivityFilter(teacher, kind) {
   return { evaluators: { some: { teacherId: teacher.id, ...role } } };
 }
 
+// Atividades arquivadas (ex.: unificadas em outra) saem das listas de trabalho do professor.
+export const notArchived = { status: { not: "ARCHIVED" } };
+
 // IDs das atividades autorizadas (para consultas de entregas).
 export async function allowedActivityIds(teacher, kind) {
   const acts = await prisma.activity.findMany({ where: allowedActivityFilter(teacher, kind), select: { id: true } });
@@ -40,8 +43,8 @@ export async function rolesByActivity(teacher) {
 const RECEIVED_STATES = ["SUBMITTED", "UNDER_REVIEW", "EVALUATED", "RETURNED", "RESUBMITTED"];
 
 export async function dashboard(teacher) {
-  const activityIds = await allowedActivityIds(teacher);
-  const acts = await prisma.activity.findMany({ where: { id: { in: activityIds.length ? activityIds : ["__none__"] } }, select: { classId: true } });
+  const acts = await prisma.activity.findMany({ where: { ...allowedActivityFilter(teacher), ...notArchived }, select: { id: true, classId: true } });
+  const activityIds = acts.map(a => a.id);
   const classIds = [...new Set(acts.map(a => a.classId))];
 
   const [studentsCount, byStatusRaw, evalsByStatus, awaitingPublication] = await Promise.all([

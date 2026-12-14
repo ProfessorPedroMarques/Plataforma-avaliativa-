@@ -11,7 +11,7 @@
 // =====================================================================
 import prisma from "../config/database.js";
 import { HttpError } from "../utils/http.js";
-import { allowedActivityIds } from "./teacherService.js";
+import { allowedActivityIds, notArchived } from "./teacherService.js";
 import { assertActivityAllowed, getOrCreateEvaluation, getActiveCriteria } from "./evaluationService.js";
 import {
   refreshResult, scoreDocumentEvaluation, syncDocumentAverage, documentCriteriaOf, averagingBase
@@ -241,7 +241,7 @@ export async function saveDocumentScores(teacher, submissionId, { scores, feedba
 export async function documentsOverview(teacher) {
   const ids = await allowedActivityIds(teacher, "documents");
   const activities = await prisma.activity.findMany({
-    where: { id: { in: ids.length ? ids : ["__none__"] } },
+    where: { id: { in: ids.length ? ids : ["__none__"] }, ...notArchived },
     orderBy: { createdAt: "desc" }
   });
   const out = [];

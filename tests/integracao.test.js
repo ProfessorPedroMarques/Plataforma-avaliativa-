@@ -368,7 +368,7 @@ test("PDF geral: todos os valores conferem com o banco", async () => {
   assert.equal(r.pdf.subarray(0, 5).toString(), "%PDF-");
   const text = pdfText(r.pdf);
   const { activities: [a], summary } = (await u.admin.get("/api/admin/consolidation")).data;
-  for (const t of ["Relatório de consolidação de notas", "E.E. Coronel Ary Gomes", "TCC Final", "Página 1 de", "Memória de cálculo", String(summary.evaluationsDone)]) assert.ok(text.includes(t), `faltou: ${t}`);
+  for (const t of ["Relatório de consolidação de notas", "E.E. Coronel Ary Gomes", "TCC Final", "Página 1 de 1", String(summary.evaluationsDone)]) assert.ok(text.includes(t), `faltou: ${t}`);
   for (const g of a.groups) {
     for (const v of [g.documents.grade, g.presentation.grade, g.groupGrade]) assert.ok(text.includes(fmt(v)), `${g.name}: ${v}`);
     for (const s of g.students) {
@@ -380,7 +380,7 @@ test("PDF geral: todos os valores conferem com o banco", async () => {
 
 test("PDF por grupo e por aluno trazem só o escopo pedido", async () => {
   const group = pdfText((await u.admin.get(`/api/admin/reports/grades.pdf?groupId=${id.g1}`)).pdf);
-  assert.ok(group.includes("Ana Souza") && !group.includes("Caio Reis"));
+  assert.ok(group.includes("Ana Souza") && group.includes("Memória de cálculo") && !group.includes("Caio Reis"));
   const student = pdfText((await u.admin.get(`/api/admin/reports/grades.pdf?studentId=${id.ana}`)).pdf);
   const bruno = (await groupOf("Grupo Um")).students.find(s => s.name === "Bruno Lima");
   assert.ok(student.includes("Aluno: Ana Souza"));
@@ -400,4 +400,89 @@ test("auditoria registra responsável, data, valor anterior e posterior", async 
   assert.equal(save.details.after.scores["Oratória"], 8);
   for (const a of ["CONFIRM_GRADING_RULE", "PUBLISH_CONSOLIDATION", "REPUBLISH_CONSOLIDATION", "GENERATE_REPORT", "UPDATE_CRITERION", "ARCHIVE_CRITERION", "DELETE_CRITERION", "REORDER_CRITERIA", "RECALCULATE_GRADES", "SET_GROUP", "PUBLISH_ALL"]) assert.ok(actions.includes(a), a);
   assert.ok((await u.admin.get("/api/admin/audit?action=SET_GROUP")).data.items.every(i => i.action === "SET_GROUP"));
+});
+
+// -------------------------- ATIVIDADES DUPLICADAS --------------------------
+// Caso real: documentos avaliados em "MVP" e apresentação em "MVP.1"; nenhuma das duas podia ser publicada.
+
+test("unificar atividades duplicadas libera a publicação sem alterar as notas lançadas", async () => {
+  const make = async (title, criteria = ["Estrutura", "Conteúdo"]) => (await u.admin.post("/api/activities", {
+    title, mode: "GROUP", status: "OPEN", documentCriteria: criteria.map(t => ({ title: t, maxPoints: 10 })),
+    documentTeacherIds: [id.paula], presentationTeacherIds: [id.paula]
+  })).data.id;
+  const [docs, pres, other] = [await make("MVP", ["Conteúdo", "Estrutura"]), await make("MVP.1"), await make("Outra", ["Design"])];
+  const criteria = (await u.admin.get("/api/admin/criteria/presentation")).data.criteria.filter(c => c.active);
+  const doDocs = async (activity, groupId, scores) => {
+    const open = await u.paula.post(`/api/teacher/activities/${activity}/documents/open`, { groupId });
+    return u.paula.put(`/api/teacher/submissions/${open.data.submission.id}/document-evaluation`, { scores: open.data.documentCriteria.map(c => ({ criterionId: c.id, score: scores[c.title], comment: `obs ${c.title}` })) });
+  };
+  await doDocs(docs, id.g2, { Estrutura: 9, "Conteúdo": 6 });
+  const members = (await u.admin.get("/api/admin/groups")).data.find(g => g.id === id.g2).members;
+  for (const m of members) {
+    const r = await u.paula.put(`/api/teacher/presentation/activities/${pres}/students/${m.studentId}`, { scores: criteria.map(c => ({ criterionId: c.id, score: 8 })) });
+    assert.equal(r.status, 200, r.message);
+  }
+  // Um professor abriu o grupo no destino: existe uma entrega vazia lá.
+  await u.paula.post(`/api/teacher/activities/${pres}/documents/open`, { groupId: id.g2 });
+
+  const row = async () => (await u.paula.get("/api/teacher/presentation/activities")).data.find(p => p.activity.id === pres).groups.find(g => g.id === id.g2).members[0];
+  let m = await row();
+  assert.equal(m.state, "IN_PROGRESS");
+  assert.deepEqual([m.missing.documents.none, m.missing.presentation.names], [true, []]);
+  let pub = await u.paula.post(`/api/teacher/activities/${pres}/publish-all`);
+  assert.equal(pub.data.published, 0);
+  assert.equal(pub.data.pending, members.length);
+
+  const route = `/api/admin/consolidation/activities/${docs}/merge`;
+  assert.equal((await u.paula.post(route, { targetId: pres, confirm: true })).status, 403);
+  assert.equal((await u.admin.post(`${route}/preview`, { targetId: docs })).status, 400);
+  assert.equal((await u.admin.post(`${route}/preview`, { targetId: other })).status, 409); // critérios diferentes
+  assert.equal((await u.admin.post(`/api/admin/consolidation/activities/${activityId}/merge/preview`, { targetId: pres })).status, 409); // origem publicada
+
+  const state = async () => JSON.stringify([
+    await prisma.documentEvaluation.findMany({ orderBy: { id: "asc" } }), await prisma.documentScore.findMany({ orderBy: { id: "asc" } }),
+    await prisma.submission.findMany({ orderBy: { id: "asc" } }), await prisma.evaluationResult.findMany({ orderBy: { id: "asc" } }), await prisma.activity.findMany({ orderBy: { id: "asc" } })
+  ]);
+  const before = await state();
+  const p = await u.admin.post(`${route}/preview`, { targetId: pres });
+  assert.equal(p.status, 200, p.message);
+  assert.equal(p.data.documents, 1);
+  const g = p.data.groups.find(x => x.name === "Grupo Dois");
+  assert.equal(g.complete, true);
+  assert.equal(g.documents, 7.5);
+  assert.equal(await state(), before, "a prévia não pode gravar nada");
+  assert.equal((await u.admin.post(route, { targetId: pres })).status, 400); // sem confirmação
+
+  const scores = await prisma.documentScore.count();
+  const done = await u.admin.post(route, { targetId: pres, confirm: true });
+  assert.equal(done.status, 200, done.message);
+  assert.equal(await prisma.documentScore.count(), scores);
+  const moved = await prisma.documentEvaluation.findFirst({ where: { activityId: pres }, include: { scores: { include: { criterion: true } } } });
+  assert.deepEqual(Object.fromEntries(moved.scores.map(s => [s.criterion.title, Number(s.score)])), { Estrutura: 9, "Conteúdo": 6 });
+  assert.ok(moved.scores.every(s => s.comment === `obs ${s.criterion.title}`));
+  const target = await prisma.activity.findUnique({ where: { id: pres } });
+  assert.ok(moved.scores.every(s => s.criterion.rubricVersionId === target.rubricVersionId));
+  assert.equal((await prisma.activity.findUnique({ where: { id: docs } })).status, "ARCHIVED");
+  assert.ok(!(await u.paula.get("/api/teacher/presentation/activities")).data.some(x => x.activity.id === docs));
+  assert.ok(!(await u.admin.get("/api/admin/consolidation")).data.activities.some(x => x.activity.id === docs));
+  assert.equal((await prisma.auditLog.findFirst({ where: { action: "MERGE_ACTIVITIES" } })).entityId, pres);
+
+  m = await row();
+  assert.equal(m.state, "READY");
+  assert.equal(m.groupScore, 15);
+  pub = await u.paula.post(`/api/teacher/activities/${pres}/publish-all`);
+  assert.equal(pub.data.published, members.length);
+});
+
+test("aluno incluído no grupo depois dos documentos recebe a nota do grupo", async () => {
+  const a = (await u.admin.post("/api/activities", { title: "Tardio", mode: "GROUP", status: "OPEN", documentCriteria: [{ title: "Único", maxPoints: 10 }], documentTeacherIds: [id.paula], presentationTeacherIds: [id.paula] })).data.id;
+  const open = await u.paula.post(`/api/teacher/activities/${a}/documents/open`, { groupId: id.g2 });
+  await u.paula.put(`/api/teacher/submissions/${open.data.submission.id}/document-evaluation`, { scores: [{ criterionId: open.data.documentCriteria[0].id, score: 7 }] });
+  const novo = (await u.admin.post("/api/admin/students", { name: "Nina Nova", email: "nina@teste.dev", password: "Senha-de-teste-1", groupId: id.g2 }));
+  assert.equal(novo.status, 201, novo.message);
+  const criteria = (await u.admin.get("/api/admin/criteria/presentation")).data.criteria.filter(c => c.active);
+  await u.paula.put(`/api/teacher/presentation/activities/${a}/students/${novo.data.id}`, { scores: criteria.map(c => ({ criterionId: c.id, score: 8 })) });
+  const r = await prisma.evaluationResult.findFirst({ where: { studentId: novo.data.id, evaluation: { activityId: a } } });
+  assert.equal(Number(r.groupScore), 7);
+  assert.ok(r.finalizedAt);
 });

@@ -189,7 +189,11 @@ function consolidateGroup({ activity, group, results, docEvals, presEvals, rule,
 export async function consolidate({ activityId, groupId, rule, db = prisma } = {}) {
   const usedRule = rule === undefined ? await currentRule(db) : rule;
   const activities = await db.activity.findMany({
-    where: { mode: "GROUP", status: { not: "DRAFT" }, ...(activityId ? { id: activityId } : {}) },
+    where: {
+      mode: "GROUP", status: { not: "DRAFT" }, ...(activityId ? { id: activityId } : {}),
+      // Arquivada só aparece se tiver nota publicada (o aluno não perde o histórico).
+      NOT: { status: "ARCHIVED", consolidations: { none: {} }, evaluations: { none: { results: { some: { status: { in: PUBLISHED } } } } } }
+    },
     orderBy: { createdAt: "asc" },
     include: { evaluators: { include: { teacher: teacherSelect }, orderBy: { createdAt: "asc" } }, schoolClass: { select: { name: true, schoolYear: { select: { name: true } } } } }
   });

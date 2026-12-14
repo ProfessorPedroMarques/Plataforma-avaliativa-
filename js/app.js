@@ -673,14 +673,24 @@ const TeacherArea = {
     const ST = { NOT_STARTED: ["DRAFT", "Não avaliado"], IN_PROGRESS: ["IN_PROGRESS", "Em andamento"], READY: ["EVALUATED", "Pronta para publicar"], PUBLISHED: ["PUBLISHED", "Publicada"] };
     const mine = (m) => !m.myEvaluation ? '<span class="muted">Você ainda não avaliou</span>'
       : m.myEvaluation.complete ? `Sua nota: <b>${num(m.myEvaluation.score)}</b>` : `Sua avaliação está incompleta (${num(m.myEvaluation.score)})`;
+    // Por que a nota ainda não pode ser publicada.
+    const why = (m) => {
+      const x = m.missing; if (!x || (m.state !== "IN_PROGRESS" && !m.evaluators)) return "";
+      const part = (label, v) => v.none ? `${label} (${v.names.length ? esc(v.names.join(", ")) : "ninguém avaliou"})` : v.names.length ? `${label} (${esc(v.names.join(", "))})` : "";
+      const list = [part("documentos", x.documents), part("apresentação", x.presentation)].filter(Boolean);
+      return list.length ? `<div class="cell-sub">Falta: ${list.join(" · ")}</div>` : "";
+    };
+    // Grupo com apresentação avaliada aqui e nenhum documento: costuma ser atividade cadastrada em duplicidade.
+    const noDocs = p.groups.filter(g => g.members.length && g.members.every(m => m.missing?.documents.none) && g.members.some(m => m.evaluators)).map(g => g.name);
     const total = p.groups.reduce((s, g) => s + g.members.length, 0);
     const done = p.groups.reduce((s, g) => s + g.members.filter(m => m.myEvaluation?.complete).length, 0);
     box.innerHTML = `<div class="card"><div class="card-head"><h3>${esc(p.activity.title)}</h3>${pill(p.activity.status)}
         <span class="meta">${p.criteriaCount} critério(s) · nota máxima ${num(p.maxScore)} · você avaliou ${done} de ${total}</span></div>
       ${p.criteriaCount ? "" : alertBox("warn", "O administrador ainda não cadastrou critérios de apresentação ativos.")}
+      ${noDocs.length ? alertBox("warn", `<b>Sem nota de documentos nesta atividade:</b> ${noDocs.map(esc).join(", ")}. A nota só pode ser publicada com documentos e apresentação na mesma atividade. Se os documentos foram avaliados em outra atividade com nome parecido, peça ao administrador para unificar as duas em Relatórios e notas finais.`) : ""}
       ${p.groups.map(g => `<h4 class="sec-h">${icon(g.id ? "users" : "user", "sm")} ${esc(g.name)} · ${g.members.length} integrante(s)</h4>
         ${g.members.length ? `<div class="table-wrap"><table class="sheet"><thead><tr><th>Aluno</th><th>Sua avaliação</th><th class="num">Documentos</th><th class="num">Apresentação</th><th class="num">Média (0 a 10)</th><th></th></tr></thead><tbody>
-          ${g.members.map(m => { const [cls, label] = ST[m.state] || ST.NOT_STARTED; return `<tr><td><b>${esc(m.name)}</b><div class="cell-sub">${tag(cls, label)}${m.evaluators > 1 ? ` · ${m.evaluators} avaliadores (média)` : ""}</div></td>
+          ${g.members.map(m => { const [cls, label] = ST[m.state] || ST.NOT_STARTED; return `<tr><td><b>${esc(m.name)}</b><div class="cell-sub">${tag(cls, label)}${m.evaluators > 1 ? ` · ${m.evaluators} avaliadores (média)` : ""}</div>${why(m)}</td>
             <td>${mine(m)}</td>
             <td class="num">${m.groupScore === null ? "—" : num(m.groupScore)}</td>
             <td class="num">${m.presentationScore === null ? "—" : num(m.presentationScore)}</td>
@@ -739,7 +749,7 @@ const TeacherArea = {
     await guard(async () => {
       if (!confirm("Publicar todas as notas já concluídas desta atividade?")) return;
       const r = await request("POST", `/api/teacher/activities/${activityId}/publish-all`);
-      toast(`${r.published} nota(s) publicada(s).`); this.refreshProjects();
+      toast(`${r.published} nota(s) publicada(s).${r.pending ? ` ${r.pending} continuam pendentes: veja o que falta abaixo do nome de cada aluno.` : ""}`, r.published ? undefined : "err"); this.refreshProjects();
     });
   }
 };
