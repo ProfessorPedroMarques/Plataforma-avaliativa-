@@ -52,6 +52,8 @@ router.get("/consolidation", asyncHandler(co.overview));
 router.post("/consolidation/rule/preview", asyncHandler(co.previewRule));
 router.post("/consolidation/rule", asyncHandler(co.confirmRule));
 router.post("/consolidation/activities/:activityId/groups/:groupId/publish", asyncHandler(co.publish));
+router.post("/consolidation/activities/:activityId/merge/preview", asyncHandler(co.previewActivityMerge));
+router.post("/consolidation/activities/:activityId/merge", asyncHandler(co.mergeActivity));
 router.get("/reports/grades.pdf", asyncHandler(co.pdf));
 
 // Auditoria (somente leitura)

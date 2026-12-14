@@ -1,4 +1,5 @@
 import * as consolidation from "../services/consolidationService.js";
+import { previewMerge, mergeActivities } from "../services/mergeService.js";
 import { buildGradesReport } from "../services/reportService.js";
 import { recordAudit, listAudit } from "../services/auditService.js";
 import { ok, created, optionalString, optionalDate, requireNumber } from "../utils/http.js";
@@ -19,6 +20,16 @@ export async function confirmRule(req, res) {
 export async function publish(req, res) {
   const r = await consolidation.publishGroup(req.user.id, req.params.activityId, req.params.groupId, req.body || {});
   return ok(res, r, `Notas do grupo ${r.group} publicadas (versão ${r.version}).`);
+}
+
+// Unificação de atividades duplicadas: :activityId é a origem; targetId, a que permanece.
+export async function previewActivityMerge(req, res) {
+  return ok(res, await previewMerge(req.user.id, req.params.activityId, optionalString(req.body?.targetId, "targetId")));
+}
+
+export async function mergeActivity(req, res) {
+  const r = await mergeActivities(req.user.id, req.params.activityId, optionalString(req.body?.targetId, "targetId"), { confirm: req.body?.confirm });
+  return ok(res, r, `Atividades unificadas em "${r.target.title}".`);
 }
 
 // PDF geral, por grupo (?groupId) ou por aluno (?studentId); ?activityId limita a uma atividade.

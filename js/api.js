@@ -116,6 +116,8 @@ const api = {
   adCriteriaOrder: (type, b) => request("PUT", `/api/admin/criteria/${type}/order`, b),
   // Consolidação de notas, relatórios e auditoria
   adConsolidation: (q = "") => request("GET", `/api/admin/consolidation${q}`),
+  adMergePreview: (sourceId, targetId) => request("POST", `/api/admin/consolidation/activities/${sourceId}/merge/preview`, { targetId }),
+  adMerge: (sourceId, targetId) => request("POST", `/api/admin/consolidation/activities/${sourceId}/merge`, { targetId, confirm: true }),
   adRulePreview: (b) => request("POST", "/api/admin/consolidation/rule/preview", b),
   adRuleConfirm: (b) => request("POST", "/api/admin/consolidation/rule", b),
   adConsolidationPublish: (activityId, groupId, b) => request("POST", `/api/admin/consolidation/activities/${activityId}/groups/${groupId}/publish`, b),

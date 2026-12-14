@@ -22,12 +22,12 @@ export async function assertActivityAllowed(teacher, activityId, kind) {
 }
 
 // Deriva um período letivo (SchoolTerm) para a avaliação, a partir da turma da atividade.
-async function deriveSchoolTermId(activity) {
-  const schoolClass = await prisma.schoolClass.findUnique({
+async function deriveSchoolTermId(activity, db) {
+  const schoolClass = await db.schoolClass.findUnique({
     where: { id: activity.classId },
     select: { schoolYearId: true }
   });
-  const term = await prisma.schoolTerm.findFirst({
+  const term = await db.schoolTerm.findFirst({
     where: { schoolYearId: schoolClass.schoolYearId },
     orderBy: { number: "desc" }
   });
@@ -36,7 +36,7 @@ async function deriveSchoolTermId(activity) {
 }
 
 // Cria (uma vez) ou recupera a Evaluation vinculada à atividade.
-export async function getOrCreateEvaluation(teacher, activity) {
+export async function getOrCreateEvaluation(teacher, activity, db = prisma) {
   if (!activity.rubricVersionId) {
     throw new HttpError(409, "A atividade não possui rubrica vinculada. Configure no ADMIN.");
   }
@@ -44,11 +44,11 @@ export async function getOrCreateEvaluation(teacher, activity) {
     throw new HttpError(409, "A atividade não possui disciplina vinculada. Configure no ADMIN.");
   }
 
-  let evaluation = await prisma.evaluation.findUnique({ where: { activityId: activity.id } });
+  let evaluation = await db.evaluation.findUnique({ where: { activityId: activity.id } });
   if (evaluation) return evaluation;
 
-  const schoolTermId = await deriveSchoolTermId(activity);
-  evaluation = await prisma.evaluation.create({
+  const schoolTermId = await deriveSchoolTermId(activity, db);
+  evaluation = await db.evaluation.create({
     data: {
       title: `Avaliação — ${activity.title}`,
       mode: activity.mode,
@@ -325,7 +325,7 @@ export async function publishAllForActivity(teacher, activityId) {
     await publishResult(teacher, r.id);
     published++;
   }
-  return { published, total: pending.length };
+  return { published, total: pending.length, pending: drafts.length - published };
 }
 
 // Revisão CONTROLADA de resultado já publicado: exige justificativa e registra histórico (GradeRevision).

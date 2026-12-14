@@ -111,7 +111,7 @@ const Consolidacao = {
     await guard(async () => {
       this._view = view;
       const [acts, groups] = await Promise.all([api.activitiesList(), api.adGroups()]);
-      const groupActs = acts.filter(a => a.mode === "GROUP");
+      const groupActs = this._acts = acts.filter(a => a.mode === "GROUP" && a.status !== "ARCHIVED" && a.status !== "DRAFT");
       // Filtro salvo que não existe mais (atividade ou grupo excluído).
       if (!groupActs.some(a => a.id === this.activityId)) this.activityId = "";
       if (!groups.some(g => g.id === this.groupId)) this.groupId = "";
@@ -119,23 +119,71 @@ const Consolidacao = {
       const opts = (list, sel, label) => list.map(x => `<option value="${x.id}" ${x.id === sel ? "selected" : ""}>${esc(x[label])}</option>`).join("");
       const s = d.summary;
       view.innerHTML = pageHead("Relatórios e consolidação de notas", "Confira as notas de cada grupo e aluno, publique a nota final e gere os relatórios em PDF. Avaliação pendente nunca conta como zero.")
+        + this.duplicates(d.activities).map(([from, to]) => alertBox("warn", `<b>"${esc(from.activity.title)}" e "${esc(to.activity.title)}" parecem ser a mesma atividade.</b> Enquanto documentos e apresentação estiverem separados, as notas não podem ser publicadas. <a href="#" onclick="Consolidacao.merge('${from.activity.id}','${to.activity.id}');return false">Ver como fica unificando</a>`)).join("")
         + this.ruleCard(d)
         + `<div class="card"><div class="row">
             <div><label class="muted" for="cfa">Atividade</label><select id="cfa"><option value="">Todas as atividades em grupo</option>${opts(groupActs, this.activityId, "title")}</select></div>
             <div><label class="muted" for="cfg">Grupo</label><select id="cfg"><option value="">Todos os grupos</option>${opts(groups, this.groupId, "name")}</select></div>
-            <div><button class="btn secondary block" id="cpdf">${icon("download")} ${this.groupId ? "PDF do grupo" : "PDF geral"}</button></div></div></div>
+            <div><button class="btn secondary block" id="cpdf">${icon("download")} ${this.groupId ? "PDF do grupo" : "PDF geral"}</button></div></div>
+            ${groupActs.length > 1 ? `<div class="form-foot" style="margin-top:12px"><button class="btn sm ghost" id="cmerge">${icon("folder", "sm")} Unificar atividades duplicadas</button></div>` : ""}</div>
         <div class="grid cols-4">${stat("Grupos", s.groups)}${stat("Alunos", s.students)}${stat("Avaliações concluídas", s.evaluationsDone, `${s.teachers} professor(es)`, "t-green")}${stat("Avaliações pendentes", s.evaluationsPending, "", "t-yellow")}</div>
         ${d.activities.map(a => `<h4 class="sec-h">${icon("folder", "sm")} ${esc(a.activity.title)}</h4>${a.groups.length ? a.groups.map(g => this.groupCard(a.activity, g, d.rule)).join("") : emptyBox("Nenhum grupo nesta turma.", "users")}`).join("")
           || `<div style="margin-top:16px">${emptyBox("Nenhuma atividade em grupo aberta ou encerrada.", "folder")}</div>`}`;
       $("#cfa").onchange = (e) => { this.activityId = e.target.value; this.view(view); };
       $("#cfg").onchange = (e) => { this.groupId = e.target.value; this.view(view); };
       $("#cpdf").onclick = (e) => this.pdf(e.currentTarget, {});
+      if ($("#cmerge")) $("#cmerge").onclick = () => this.merge();
     });
   },
 
   async pdf(btn, extra) {
     btn.disabled = true;
     try { await downloadFile(`/api/admin/reports/grades.pdf${this.query(extra)}`, "relatorio-de-notas.pdf"); } finally { btn.disabled = false; }
+  },
+
+  // Atividades com o mesmo nome (ignorando o número final, ex.: "Mvp" e "Mvp.1"): [origem, destino].
+  duplicates(activities) {
+    const key = (t) => t.trim().toLowerCase().replace(/[\s\d._()-]+$/, "");
+    const count = (a, f) => a.groups.reduce((s, g) => s + f(g), 0);
+    const published = (a) => count(a, g => (g.published ? 1 : 0) + g.students.filter(s => s.teacherPublished).length);
+    const weight = (a) => [published(a), count(a, g => g.presentation.count), count(a, g => g.documents.evaluations.length)];
+    const out = [];
+    activities.forEach((a, i) => activities.slice(i + 1).forEach(b => {
+      if (!key(a.activity.title) || key(a.activity.title) !== key(b.activity.title) || (published(a) && published(b))) return;
+      const [x, y] = [weight(a), weight(b)], d = x.map((v, k) => v - y[k]).find(v => v) || 0;
+      out.push(d > 0 ? [b, a] : [a, b]);
+    }));
+    return out;
+  },
+
+  // Move as avaliações de uma atividade para outra igual. Sempre com prévia.
+  merge(from = "", to = "") {
+    const opts = (sel) => `<option value="">Escolha</option>${this._acts.map(a => `<option value="${a.id}" ${a.id === sel ? "selected" : ""}>${esc(a.title)} · ${a.dueDate ? `prazo ${fmtDay(a.dueDate)}` : "sem prazo"} · criada em ${fmtDay(a.createdAt)}</option>`).join("")}`;
+    openModal("Unificar atividades duplicadas", `<p class="muted">As avaliações da primeira atividade passam para a segunda, e a primeira é arquivada. As notas dadas pelos professores não são alteradas.</p>
+      <div class="field" style="margin-top:12px"><label for="mfrom">Atividade a arquivar (origem)</label><select id="mfrom">${opts(from)}</select></div>
+      <div class="field"><label for="mto">Atividade que permanece (destino)</label><select id="mto">${opts(to)}</select></div>
+      <button class="btn secondary" id="mprev">Ver como fica</button><div id="mout" style="margin-top:14px"></div>`);
+    const out = $("#mout");
+    $("#mfrom").onchange = $("#mto").onchange = () => { out.innerHTML = ""; };
+    const preview = () => guard(async () => {
+      const a = $("#mfrom").value, b = $("#mto").value;
+      if (!a || !b || a === b) return toast("Escolha duas atividades diferentes.", "err");
+      const r = await api.adMergePreview(a, b);
+      out.innerHTML = `${alertBox("info", `<b>${r.documents} avaliação(ões) de documentos</b>${r.movedGroups.length ? ` (${r.movedGroups.map(esc).join(", ")})` : ""} e <b>${r.presentation} de apresentação</b> passam para "${esc(r.target.title)}".`)}
+        ${r.kept.length ? alertBox("warn", `Não serão movidas: ${r.kept.map(esc).join(" ")}`) : ""}
+        ${r.outside.length ? alertBox("warn", `Avaliaram na origem, mas não são avaliadores no destino: ${r.outside.map(esc).join(", ")}. As notas contam na média; para editá-las, inclua esses professores na atividade.`) : ""}
+        <div class="table-wrap"><table class="sheet"><thead><tr><th>Grupo</th><th class="num">Documentos</th><th class="num">Apresentação</th><th>Depois da unificação</th></tr></thead><tbody>
+          ${r.groups.map(g => `<tr><td><b>${esc(g.name)}</b></td><td class="num">${nota(g.documents)}</td><td class="num">${nota(g.presentation)}</td><td>${g.complete ? tag("EVALUATED", "Avaliações completas") : `${tag("WARN", "Ainda falta")}<div class="cell-sub">${g.pending.map(esc).join("<br>")}</div>`}</td></tr>`).join("")}</tbody></table></div>
+        <label class="check" style="margin:12px 0"><input type="checkbox" id="mok"> Conferi: são a mesma atividade</label>
+        <button class="btn" id="msave">Unificar e arquivar "${esc(r.source.title)}"</button>`;
+      $("#msave").onclick = () => guard(async () => {
+        if (!$("#mok").checked) return toast("Marque que você conferiu a prévia.", "err");
+        await api.adMerge(a, b);
+        toast("Atividades unificadas."); closeModal(); this.view(this._view);
+      });
+    });
+    $("#mprev").onclick = preview;
+    if (from && to) preview();
   },
 
   ruleCard({ rule, ruleText }) {
@@ -349,7 +397,7 @@ const Criterios = {
 // ============ ADMIN: AUDITORIA ============
 const AUDIT_LABEL = {
   CREATE: "Cadastro", UPDATE: "Alteração", DELETE: "Exclusão", STATUS: "Mudança de situação", SUBMIT: "Envio", RESUBMIT: "Reenvio", UPLOAD: "Anexo de arquivo", NOTE: "Anotação", DUPLICATE: "Cópia", PUBLISH: "Publicação",
-  ADD_CRITERION: "Critério cadastrado", UPDATE_CRITERION: "Critério alterado", ACTIVATE_CRITERION: "Critério ativado", DEACTIVATE_CRITERION: "Critério desativado", DELETE_CRITERION: "Critério excluído", ARCHIVE_CRITERION: "Critério retirado (notas preservadas)", REORDER_CRITERIA: "Critérios reordenados", RECALCULATE_GRADES: "Notas recalculadas",
+  ADD_CRITERION: "Critério cadastrado", UPDATE_CRITERION: "Critério alterado", ACTIVATE_CRITERION: "Critério ativado", DEACTIVATE_CRITERION: "Critério desativado", DELETE_CRITERION: "Critério excluído", ARCHIVE_CRITERION: "Critério retirado (notas preservadas)", REORDER_CRITERIA: "Critérios reordenados", RECALCULATE_GRADES: "Notas recalculadas", MERGE_ACTIVITIES: "Atividades unificadas",
   CONFIRM_GRADING_RULE: "Regra de cálculo confirmada", PUBLISH_CONSOLIDATION: "Notas finais publicadas", REPUBLISH_CONSOLIDATION: "Notas finais atualizadas", GENERATE_REPORT: "Relatório gerado", PUBLISH_RESULT: "Nota publicada", PUBLISH_ALL: "Notas publicadas em lote", REVISE_RESULT: "Nota revisada",
   SAVE_DOCUMENT_SCORES: "Avaliação dos documentos salva", SAVE_PRESENTATION: "Avaliação da apresentação salva", SAVE_EVALUATION: "Avaliação salva", FINALIZE_EVALUATION: "Avaliação finalizada", OPEN_EVALUATION: "Avaliação aberta", OPEN_GROUP_EVAL: "Avaliação do grupo aberta", RENAME_GROUP: "Grupo renomeado", SET_GROUP: "Mudança de grupo", RESET_PASSWORD: "Senha redefinida"
 };
