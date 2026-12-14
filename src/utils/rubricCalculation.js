@@ -133,3 +133,42 @@ export function toScale10(score, max) {
   if (m <= 0) return null;
   return round2(Math.min(10, Math.max(0, (toNumber(score) / m) * 10)));
 }
+
+// =====================================================================
+// CONSOLIDAÇÃO (escala 0 a 10)
+// ---------------------------------------------------------------------
+// • Média individual = soma das notas individuais válidas ÷ quantidade
+// • Nota geral do grupo = documentos e apresentação, pela regra confirmada pelo ADMIN
+// • Nota final individual = (média individual + nota geral do grupo) ÷ 2
+//
+// Arredondamento: 2 casas, meio para cima, aplicado a cada valor apresentado. O passo
+// seguinte usa o valor já arredondado, para que a conta possa ser refeita à mão a partir
+// do relatório. As contas são feitas em centésimos inteiros (sem erro de ponto flutuante).
+// =====================================================================
+const cents = (v) => Math.round(toNumber(v) * 100);
+
+// Média simples. Lista vazia → null (pendente nunca vira zero).
+export function average(values) {
+  if (!values.length) return null;
+  return Math.round(values.reduce((s, v) => s + cents(v), 0) / values.length) / 100;
+}
+
+// parts: [{ grade, weight }] → média ponderada; null se faltar alguma nota.
+export function weightedAverage(parts) {
+  if (!parts.length || parts.some(p => p.grade === null || p.grade === undefined)) return null;
+  const total = parts.reduce((s, p) => s + cents(p.weight), 0);
+  if (total <= 0) return null;
+  return Math.round(parts.reduce((s, p) => s + cents(p.grade) * cents(p.weight), 0) / total) / 100;
+}
+
+// Uma avaliação por professor (a última da lista prevalece) e somente as concluídas.
+export function validEvaluations(evaluations) {
+  const byTeacher = new Map();
+  for (const e of evaluations) if (e.complete) byTeacher.set(e.teacherId, e);
+  return [...byTeacher.values()];
+}
+
+export function finalIndividualGrade(individualAverage, groupGrade) {
+  if (individualAverage === null || groupGrade === null) return null;
+  return average([individualAverage, groupGrade]);
+}

@@ -1,5 +1,6 @@
 
 import * as studentService from "../services/studentService.js";
+import { myPerformance } from "../services/performanceService.js";
 import * as submissionService from "../services/submissionService.js";
 import { recordAudit } from "../services/auditService.js";
 import { sendStoredFile } from "../utils/fileStorage.js";
@@ -56,6 +57,10 @@ export async function listGrades(req, res) {
 export async function getGrade(req, res) {
   const student = await studentService.getStudentByUser(req.user.id);
   return ok(res, await studentService.getPublishedGradeDetail(student.id, req.params.resultId));
+}
+
+export async function performance(req, res) {
+  return ok(res, await myPerformance(req.scope));
 }
 
 // --- Upload de arquivos ---

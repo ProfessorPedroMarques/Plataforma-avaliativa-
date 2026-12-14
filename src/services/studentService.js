@@ -147,8 +147,9 @@ export async function getOwnedSubmission(studentId, submissionId, full = true) {
     where: { id: submissionId },
     include: full ? submissionInclude : undefined
   });
+  if (!submission) throw new HttpError(404, "Entrega não encontrada.");
   if (!(await canAccessSubmission(studentId, submission))) {
-    throw new HttpError(404, "Entrega não encontrada.");
+    throw new HttpError(403, "Esta entrega não pertence a você nem ao seu grupo.");
   }
   return submission;
 }
@@ -193,7 +194,8 @@ const PUBLISHED_STATES = ["PUBLISHED", "REVISED"];
 // Critérios dos DOCUMENTOS da atividade (nota do grupo).
 async function documentCriteriaOf(result) {
   return prisma.criterion.findMany({
-    where: { rubricVersionId: result.evaluation.rubricVersionId, active: true, scope: { not: "INDIVIDUAL" } },
+    // Critérios ativos e os desativados que fizeram parte desta nota (histórico).
+    where: { rubricVersionId: result.evaluation.rubricVersionId, scope: { not: "INDIVIDUAL" }, OR: [{ active: true }, { scores: { some: { resultId: result.id } } }] },
     orderBy: { position: "asc" }
   });
 }
@@ -245,7 +247,8 @@ export async function getPublishedGradeDetail(studentId, resultId) {
   });
 
   // Regra de segurança: só o dono e somente se PUBLICADO.
-  if (!result || result.studentId !== studentId || !PUBLISHED_STATES.includes(result.status)) {
+  if (result && result.studentId !== studentId) throw new HttpError(403, "Esta nota não pertence a você.");
+  if (!result || !PUBLISHED_STATES.includes(result.status)) {
     throw new HttpError(404, "Nota não encontrada ou ainda não publicada.");
   }
 

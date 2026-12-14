@@ -11,7 +11,9 @@
     "admin:create": "node src/scripts/createAdmin.js",
     "files:to-db": "node src/scripts/filesToDatabase.js",
     "build:render": "prisma generate && prisma migrate deploy && node src/scripts/createAdmin.js && node src/scripts/refreshGrades.js",
-    "grades:refresh": "node src/scripts/refreshGrades.js"
+    "grades:refresh": "node src/scripts/refreshGrades.js",
+    "backup": "node src/scripts/backup.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",
@@ -23,6 +25,7 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.0.2",
+    "pdfkit": "^0.21.0",
     "prisma": "^6.19.0"
   },
   "devDependencies": {

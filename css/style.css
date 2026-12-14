@@ -421,3 +421,28 @@ label.check { margin: 0; font-weight: 400; color: var(--text); }
 .tg-card .tg-head b { font-size: 15px; color: var(--purple-800); }
 .tg-card .tg-grade { font-weight: 700; color: var(--purple-700); font-size: 18px; font-variant-numeric: tabular-nums; }
 .tg-comment { background: var(--gray-50); border-radius: var(--radius); padding: 8px 10px; margin-top: 8px; font-size: 14px; white-space: pre-line; }
+
+/* ---------- Consolidação de notas: Meu desempenho, relatórios e critérios ---------- */
+.gbars { display: grid; gap: 10px; }
+.gbar, .gaxis { display: grid; grid-template-columns: minmax(90px, 34%) 1fr 44px; gap: 10px; align-items: center; font-size: 13.5px; }
+.gbar .gl { color: var(--text-muted); overflow-wrap: anywhere; }
+.gbar .gt { height: 12px; background: var(--gray-100); border-radius: 0 4px 4px 0; }
+.gbar .gt i { display: block; height: 100%; background: var(--purple-500); border-radius: 0 4px 4px 0; }
+.gbar .gv { text-align: right; font-variant-numeric: tabular-nums; }
+.gbar.strong .gl, .gbar.strong .gv { font-weight: 600; color: var(--text); }
+.gaxis { font-size: 11.5px; color: var(--text-soft); margin-top: -6px; }
+.gticks { display: flex; justify-content: space-between; }
+.gticks b { font-weight: 400; }
+.steps { list-style: none; display: grid; gap: 14px; }
+.steps li { display: flex; gap: 12px; }
+.steps .cn { flex: 0 0 24px; height: 24px; border-radius: 50%; background: var(--purple-50); color: var(--purple-700); display: grid; place-items: center; font-size: 13px; font-weight: 600; }
+.calc { margin-top: 5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fold { margin-top: 10px; }
+.fold > summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--purple-700); padding: 4px 0; }
+.plain { padding-left: 20px; font-size: 14px; color: var(--text-muted); }
+.opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; cursor: pointer; }
+.opt:has(input:checked) { border-color: var(--purple-500); background: var(--purple-50); }
+.opt input { margin-top: 3px; flex: 0 0 auto; }
+.json { font-family: var(--font-mono); font-size: 12px; line-height: 1.5; background: var(--gray-50); border-radius: var(--radius); padding: 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sheet.tight th { white-space: normal; }
+.sheet.tight th, .sheet.tight td { padding-left: 9px; padding-right: 9px; }

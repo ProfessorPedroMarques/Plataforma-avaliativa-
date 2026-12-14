@@ -52,6 +52,17 @@ Health Check Path `/api/health` · variáveis da tabela acima + `JWT_SECRET` (te
   Para redefinir com a do Render, rode `npm run admin:create -- --reset` com a `DATABASE_URL` do Neon.
 - **Espaço:** 1 GB no Neon para dados e arquivos. Com o limite de 20 MB por arquivo, dá algumas centenas de envios.
 
+## Backup e restauração
+**Faça um backup do Neon antes de publicar uma versão com migrations novas.** Requer as ferramentas do PostgreSQL no computador (`pg_dump`, `pg_restore`, `psql`), de versão igual ou maior que a do servidor.
+
+```powershell
+npm run backup
+```
+
+O comando usa a `DATABASE_URL` do `.env`, grava em `plataforma-avaliatoria/backups/AAAAMMDD_HHMMSS` (mude com `BACKUP_DIR`) e só informa **BACKUP VALIDADO** depois de restaurar a cópia num banco temporário e comparar todas as linhas. Para o Neon, defina `DATABASE_URL` só na sessão do terminal. O passo a passo da restauração fica no `RELATORIO.md` de cada backup.
+
+> O arquivo do banco contém dados pessoais e senhas criptografadas: não envie ao GitHub nem a pastas públicas.
+
 ## Desenvolvimento local (continua igual)
 `npm run dev` no backend e o `index.html` pelo Live Server (porta 5500), ou abra direto `http://localhost:3000`, que agora também entrega as telas.
 Arquivos enviados antes desta versão estão na pasta `uploads`; para copiá-los para o banco: `npm run files:to-db`.

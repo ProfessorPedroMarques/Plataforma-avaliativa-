@@ -77,7 +77,13 @@ export async function list(req, res) {
 }
 
 export async function getById(req, res) {
-  return ok(res, await activityService.getActivity(req.params.id));
+  const activity = await activityService.getActivity(req.params.id);
+  // Mesma regra da listagem: o professor só vê as atividades em que é avaliador.
+  if (req.user.role === "TEACHER") {
+    const teacher = await teacherService.getTeacherByUser(req.user.id);
+    if (!(await teacherService.rolesByActivity(teacher)).has(activity.id)) throw new HttpError(403, "Atividade não vinculada a você.");
+  }
+  return ok(res, activity);
 }
 
 export async function update(req, res) {
@@ -103,12 +109,12 @@ export async function remove(req, res) {
 // Critérios da atividade (parte DOCUMENT = documentos; PRESENTATION = apresentação).
 export async function addCriterion(req, res) {
   const activity = await activityService.addCriterion(req.user.id, req.params.id, String(req.body.part || ""), req.body);
-  await recordAudit({ actorUserId: req.user.id, action: "ADD_CRITERION", entity: "Activity", entityId: req.params.id });
+  await recordAudit({ actorUserId: req.user.id, action: "ADD_CRITERION", entity: "Activity", entityId: req.params.id, details: { after: { title: req.body.title, weight: req.body.weight ?? 1, maxPoints: req.body.maxPoints } } });
   return created(res, activity, "Critério adicionado.");
 }
 
 export async function removeCriterion(req, res) {
-  const activity = await activityService.removeCriterion(req.user.id, req.params.id, req.params.criterionId);
-  await recordAudit({ actorUserId: req.user.id, action: "DELETE_CRITERION", entity: "Activity", entityId: req.params.id });
+  const { activity, removed } = await activityService.removeCriterion(req.user.id, req.params.id, req.params.criterionId);
+  await recordAudit({ actorUserId: req.user.id, action: "DELETE_CRITERION", entity: "Activity", entityId: req.params.id, details: { before: removed } });
   return ok(res, activity, "Critério excluído.");
 }

@@ -9,12 +9,13 @@ import { HttpError } from "../utils/http.js";
 import { allowedActivityIds } from "./teacherService.js";
 import { getOrCreateEvaluation } from "./evaluationService.js";
 import { activePresentationCriteria, scoreEvaluation, presentationOf, refreshResult } from "./gradeService.js";
+import { recalculate } from "./recalculationService.js";
 import { calculatePresentation, toScale10 } from "../utils/rubricCalculation.js";
 
 const isEmpty = v => v === null || v === undefined || v === "";
 const key = t => String(t).trim().toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[̀-ͯ]/g, "");
 const critDto = (c, usage = 0) => ({
-  id: c.id, title: c.title, description: c.description, maxPoints: Number(c.maxPoints), weight: Number(c.weight),
+  id: c.id, title: c.title, description: c.description, guidance: c.guidance || null, maxPoints: Number(c.maxPoints), weight: Number(c.weight),
   active: c.active, position: c.position, used: usage > 0, usage
 });
 
@@ -30,91 +31,40 @@ export async function listCriteria() {
   return { criteria: items, maxScore: calculatePresentation({ criteria: active, scores: {} }).max };
 }
 
-function parseCriterion(body, { partial = false } = {}) {
-  const data = {};
-  if (!partial || body.title !== undefined) {
-    const title = String(body.title ?? "").trim();
-    if (!title) throw new HttpError(400, "Informe o nome do critério.");
-    if (title.length > 150) throw new HttpError(400, "Nome do critério muito longo (máx. 150).");
-    data.title = title;
-  }
-  if (body.description !== undefined) data.description = body.description ? String(body.description).trim() : null;
-  if (!partial || body.maxPoints !== undefined) {
-    const m = Number(body.maxPoints ?? 10);
-    if (!Number.isFinite(m) || m <= 0 || m > 1000) throw new HttpError(400, "Pontuação máxima inválida (maior que 0).");
-    data.maxPoints = m;
-  }
-  if (!partial || body.weight !== undefined) {
-    const w = Number(body.weight ?? 1);
-    if (!Number.isFinite(w) || w <= 0 || w > 100) throw new HttpError(400, "Peso inválido (maior que 0).");
-    data.weight = w;
-  }
-  if (body.active !== undefined) data.active = Boolean(body.active);
-  return data;
+function parseCriterion(body) {
+  const title = String(body.title ?? "").trim();
+  if (!title) throw new HttpError(400, "Informe o nome do critério.");
+  if (title.length > 150) throw new HttpError(400, "Nome do critério muito longo (máx. 150).");
+  const maxPoints = Number(body.maxPoints ?? 10);
+  if (!Number.isFinite(maxPoints) || maxPoints <= 0 || maxPoints > 1000) throw new HttpError(400, "Pontuação máxima inválida (maior que 0).");
+  const weight = Number(body.weight ?? 1);
+  if (!Number.isFinite(weight) || weight <= 0 || weight > 100) throw new HttpError(400, "Peso inválido (maior que 0).");
+  return {
+    title, maxPoints, weight,
+    description: body.description ? String(body.description).trim() : null,
+    guidance: body.guidance ? String(body.guidance).trim() : null,
+    ...(body.active !== undefined ? { active: Boolean(body.active) } : {})
+  };
 }
 
-async function assertUniqueTitle(title, exceptId) {
+async function assertUniqueTitle(title) {
   const all = await prisma.presentationCriterion.findMany({ where: { archived: false }, select: { id: true, title: true } });
-  if (all.some(c => c.id !== exceptId && key(c.title) === key(title))) throw new HttpError(409, `Já existe um critério de apresentação chamado "${title}".`);
+  if (all.some(c => key(c.title) === key(title))) throw new HttpError(409, `Já existe um critério de apresentação chamado "${title}".`);
 }
 
 export async function createCriterion(adminId, body) {
   const data = parseCriterion(body);
   await assertUniqueTitle(data.title);
   const last = await prisma.presentationCriterion.aggregate({ _max: { position: true } });
-  await prisma.presentationCriterion.create({ data: { ...data, position: (last._max.position || 0) + 1, createdById: adminId } });
-  await refreshOpenResults();
+  // Critério novo muda o que é "completo": recalcula o que ainda NÃO foi publicado.
+  await prisma.$transaction(async (tx) => {
+    await tx.presentationCriterion.create({ data: { ...data, position: (last._max.position || 0) + 1, createdById: adminId } });
+    await recalculate(tx, { type: "presentation" });
+  }, { timeout: 60000, maxWait: 10000 });
   return listCriteria();
 }
 
-export async function updateCriterion(id, body) {
-  const current = await prisma.presentationCriterion.findUnique({ where: { id }, include: { _count: { select: { scores: true } } } });
-  if (!current || current.archived) throw new HttpError(404, "Critério não encontrado.");
-  const data = parseCriterion(body, { partial: true });
-  if (data.title) await assertUniqueTitle(data.title, id);
-  const changesPoints = (data.maxPoints !== undefined && data.maxPoints !== Number(current.maxPoints))
-    || (data.weight !== undefined && data.weight !== Number(current.weight));
-  if (changesPoints && current._count.scores > 0) {
-    throw new HttpError(409, "Este critério já foi usado em avaliações: a pontuação máxima e o peso não podem mudar (isso alteraria notas já dadas). Crie um novo critério e desative este.");
-  }
-  await prisma.presentationCriterion.update({ where: { id }, data });
-  if (data.active !== undefined || changesPoints) await refreshOpenResults();
-  return listCriteria();
-}
-
-// Excluir: se já foi usado em avaliações, fica arquivado (some das telas, preserva o histórico).
-export async function deleteCriterion(id) {
-  const c = await prisma.presentationCriterion.findUnique({ where: { id }, include: { _count: { select: { scores: true } } } });
-  if (!c || c.archived) throw new HttpError(404, "Critério não encontrado.");
-  let archived = false;
-  if (c._count.scores > 0) {
-    await prisma.presentationCriterion.update({ where: { id }, data: { archived: true, active: false } });
-    archived = true;
-  } else {
-    await prisma.presentationCriterion.delete({ where: { id } });
-  }
-  await refreshOpenResults();
-  return { ...(await listCriteria()), archived };
-}
-
-// Reordena: recebe a lista de IDs na ordem desejada.
-export async function reorderCriteria(ids) {
-  if (!Array.isArray(ids) || ids.some(i => typeof i !== "string")) throw new HttpError(400, "Envie a lista de critérios na nova ordem.");
-  const existing = await prisma.presentationCriterion.findMany({ where: { archived: false }, select: { id: true } });
-  const set = new Set(existing.map(c => c.id));
-  if (ids.length !== set.size || ids.some(i => !set.has(i))) throw new HttpError(400, "A nova ordem deve conter todos os critérios.");
-  await prisma.$transaction(ids.map((id, i) => prisma.presentationCriterion.update({ where: { id }, data: { position: i + 1 } })));
-  return listCriteria();
-}
-
-// Mudança nos critérios ativos altera o que é "completo": recalcula avaliações e notas ainda NÃO publicadas.
-async function refreshOpenResults() {
-  const criteria = await activePresentationCriteria();
-  const evals = await prisma.presentationEvaluation.findMany({ select: { id: true, activityId: true, studentId: true } });
-  for (const e of evals) await scoreEvaluation(prisma, e.id, criteria);
-  const results = await prisma.evaluationResult.findMany({ where: { status: "DRAFT", studentId: { not: null } }, select: { id: true } });
-  for (const r of results) await refreshResult(prisma, r.id);
-}
+// Editar, ativar/desativar, excluir e reordenar: criteriaService.js (com impacto, confirmação e auditoria).
 
 // ======================= PROFESSOR: AVALIAÇÃO =======================
 
