@@ -228,6 +228,10 @@ textarea { resize: vertical; min-height: 76px; }
 .pill.IN_PROGRESS, .pill.RETURNED, .pill.WARN { background: var(--warning-50); color: var(--warning-600); }
 .pill.PUBLISHED, .pill.REVISED { background: var(--purple-50); color: var(--purple-700); }
 .pill.CLOSED, .pill.ARCHIVED, .pill.DRAFT, .pill.NOT_STARTED { background: var(--gray-100); color: var(--gray-600); }
+.ev-part { margin-top: 14px; }
+.ev-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ev-head .meta { margin-left: auto; color: var(--gray-600); font-size: 13px; }
+.ev-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .pill.DANGER { background: var(--danger-50); color: var(--danger-600); }
 
 /* Alertas */

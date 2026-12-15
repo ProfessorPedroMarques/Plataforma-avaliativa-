@@ -1,6 +1,7 @@
 
 import * as studentService from "../services/studentService.js";
 import { myPerformance } from "../services/performanceService.js";
+import { myEvaluations } from "../services/studentEvaluationService.js";
 import * as submissionService from "../services/submissionService.js";
 import { recordAudit } from "../services/auditService.js";
 import { sendStoredFile } from "../utils/fileStorage.js";
@@ -59,7 +60,13 @@ export async function getGrade(req, res) {
   return ok(res, await studentService.getPublishedGradeDetail(student.id, req.params.resultId));
 }
 
+export async function evaluations(req, res) {
+  res.setHeader("Cache-Control", "private, no-store");
+  return ok(res, await myEvaluations(req.scope));
+}
+
 export async function performance(req, res) {
+  res.setHeader("Cache-Control", "private, no-store");
   return ok(res, await myPerformance(req.scope));
 }
 

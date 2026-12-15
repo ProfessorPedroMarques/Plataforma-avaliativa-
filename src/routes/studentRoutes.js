@@ -30,6 +30,9 @@ router.post("/submissions/:id/resubmit", asyncHandler(c.resubmit));
 router.get("/grades", asyncHandler(c.listGrades));
 router.get("/grades/:resultId", asyncHandler(c.getGrade));
 
+// Avaliações por professor, assim que concluídas (sem parâmetros: o aluno vem do token)
+router.get("/evaluations", asyncHandler(c.evaluations));
+
 // Meu desempenho (sem parâmetros: o grupo vem do usuário autenticado)
 router.get("/performance", asyncHandler(c.performance));
 

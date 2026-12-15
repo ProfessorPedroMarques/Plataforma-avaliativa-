@@ -135,6 +135,7 @@ const api = {
   stSubmit: (id) => request("POST", `/api/student/submissions/${id}/submit`),
   stResubmit: (id) => request("POST", `/api/student/submissions/${id}/resubmit`),
   stGrades: () => request("GET", "/api/student/grades"),
+  stEvaluations: () => request("GET", "/api/student/evaluations"),
   stPerformance: () => request("GET", "/api/student/performance"),
   stGrade: (id) => request("GET", `/api/student/grades/${id}`),
   // Teacher

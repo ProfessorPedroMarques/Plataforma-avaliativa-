@@ -246,8 +246,9 @@ export async function teacherGrades(db, { activityId, studentId, submissionId })
     score: num(e.score) ?? 0, max: num(e.maxScore) ?? 0, complete: e.complete, comment: e.notes || null, criteria: crit(e.scores)
   };
   return [...byTeacher.values()].map(t => {
-    const score = (t.documents?.score || 0) + (t.presentation?.score || 0);
-    const max = (t.documents?.max || 0) + (t.presentation?.max || 0);
+    const parts = [t.documents, t.presentation].filter(p => p?.complete);
+    const score = parts.reduce((s, p) => s + p.score, 0);
+    const max = parts.reduce((s, p) => s + p.max, 0);
     return { ...t, score: Number(score.toFixed(2)), max: Number(max.toFixed(2)), grade10: toScale10(score, max),
       complete: (!t.documents || t.documents.complete) && (!t.presentation || t.presentation.complete) };
   });

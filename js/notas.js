@@ -22,7 +22,7 @@ function gradeBars(rows, label) {
 const Desempenho = {
   activityId: null,
 
-  async view(view) {
+  async view(view, quiet) {
     await guard(async () => {
       const d = await api.stPerformance();
       const head = pageHead("Meu desempenho", "Suas notas, as notas do seu grupo e o cálculo da nota final. Seus colegas não têm acesso às suas notas individuais.");
@@ -37,31 +37,43 @@ const Desempenho = {
         + this.activity(cur)
         + (final.length > 1 ? `<div class="card"><h3>${icon("chart")} Nota final por atividade</h3>${gradeBars(final.map(a => ({ label: a.activity.title, value: a.consolidated.finalGrade, strong: a === cur })), "Nota final por atividade")}</div>` : "");
       view.querySelectorAll("[data-act]").forEach(b => b.onclick = () => { this.activityId = b.dataset.act; this.view(view); });
-    });
+    }, quiet);
   },
 
-  activity({ progress: p, grades: g, consolidated: c, history }) {
+  activity({ progress: p, grades: g, consolidated: c, history, evaluations: ev }) {
     const cards = `<div class="grid cols-4">
       ${stat("Nota final", nota(c?.finalGrade), c ? (c.underReview ? "em revisão" : `publicada em ${fmtDay(c.publishedAt)}`) : "aguardando publicação", "t-yellow")}
-      ${stat("Minha média individual", nota(c ? c.individualAverage : g?.individualAverage), g || c ? "média das notas dadas a você" : "aguardando publicação")}
+      ${stat("Minha média individual", nota(c ? c.individualAverage : ev?.presentation.average), c ? "publicada" : ev?.presentation.done ? `${ev.presentation.done} de ${ev.presentation.total} professor(es)${ev.presentation.partial ? " · parcial" : ""}` : "aguardando avaliação")}
       ${stat("Nota geral do grupo", nota(c?.groupGrade), c ? "documentos e apresentação" : "aguardando publicação", "t-blue")}
-      ${stat("Documentos do grupo", nota(c ? c.documentGrade : g?.documentGrade), c ? `apresentação do grupo: ${nota(c.presentationGrade)}` : g ? "média dos professores" : "aguardando publicação", "t-blue")}
+      ${stat("Documentos do grupo", nota(c ? c.documentGrade : ev?.documents.average), c ? `apresentação do grupo: ${nota(c.presentationGrade)}` : ev?.documents.done ? `${ev.documents.done} de ${ev.documents.total} professor(es)${ev.documents.partial ? " · parcial" : ""}` : "aguardando correção", "t-blue")}
     </div>`;
     return cards
       + (c?.underReview ? `<div style="margin-top:16px">${alertBox("warn", "<b>Nota em revisão.</b> Uma avaliação mudou depois da publicação. Valem as notas abaixo até o administrador publicar a atualização.")}</div>` : "")
-      + `<div class="grid cols-2" style="margin-top:16px">${this.status(p)}${c ? `<div class="card"><h3>${icon("chart")} Comparativo das notas</h3>${gradeBars([
+      + `<div class="grid cols-2" style="margin-top:16px">${this.status(p, ev)}${c ? `<div class="card"><h3>${icon("chart")} Comparativo das notas</h3>${gradeBars([
           { label: "Documentos do grupo", value: c.documentGrade }, { label: "Apresentação do grupo", value: c.presentationGrade },
           { label: "Nota geral do grupo", value: c.groupGrade }, { label: "Minha média individual", value: c.individualAverage },
           { label: "Nota final", value: c.finalGrade, strong: true }], "Comparativo das notas")}</div>`
           : `<div class="card"><h3>${icon("award")} Nota final</h3>${emptyBox("A nota final aparece aqui quando o administrador publicar a consolidação do seu grupo.", "clock")}</div>`}</div>`
-      + (c ? this.calculation(c) : "") + (g ? this.teachers(g, c) : "") + this.history(history);
+      + (c ? this.calculation(c) : "")
+      + (ev ? `<div class="card"><h3>${icon("users")} Avaliação de cada professor</h3>${evalPart(ev.documents, "documents")}${evalPart(ev.presentation, "presentation")}
+          ${g?.generalFeedback ? `<div class="tg-comment"><b>Comentário geral:</b> ${esc(g.generalFeedback)}</div>` : ""}</div>` : g ? this.teachers(g, c) : "")
+      + this.history(history);
   },
 
-  status(p) {
-    const step = (name, s, done) => `<div class="list-item"><div class="info"><div class="title">${name}</div>${s ? `<div class="sub">${s.done} de ${s.total} avaliação(ões) concluída(s)</div>` : ""}</div><div>${done ? tag("EVALUATED", "Concluído") : tag("WARN", "Pendente")}</div></div>`;
-    return `<div class="card"><h3>${icon("checkCircle")} Situação das avaliações</h3>
-      ${step("Documentos do grupo", p.documents, p.documents.complete)}${step("Minha apresentação", p.presentation, p.presentation.complete)}
-      ${step("Notas publicadas pelos professores", null, p.released)}${step("Nota final consolidada", null, p.consolidated)}</div>`;
+  // Situação real de cada etapa: entregue, em correção, corrigido por todos, publicado.
+  status(p, ev) {
+    const row = (name, sub, state) => `<div class="list-item"><div class="info"><div class="title">${name}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div><div>${state}</div></div>`;
+    const part = (x, kind) => {
+      const who = x.teachers.filter(t => t.status !== "DONE").map(t => t.teacher);
+      return `${x.done} de ${x.total} professor(es) concluíram${who.length && x.stage !== "AWAITING_SUBMISSION" ? ` · falta: ${esc(who.join(", "))}` : ""}`;
+    };
+    const docs = ev ? row("Documentos do grupo", (ev.submission?.submittedAt ? `Entregue em ${fmtDay(ev.submission.submittedAt)} · ` : "") + part(ev.documents), evalStage(ev.documents, "documents"))
+      : row("Documentos do grupo", `${p.documents.done} de ${p.documents.total}`, p.documents.complete ? tag("EVALUATED", "Corrigido") : tag("WARN", "Em correção"));
+    const pres = ev ? row("Minha apresentação", part(ev.presentation), evalStage(ev.presentation, "presentation"))
+      : row("Minha apresentação", `${p.presentation.done} de ${p.presentation.total}`, p.presentation.complete ? tag("EVALUATED", "Avaliada") : tag("WARN", "Em avaliação"));
+    return `<div class="card"><h3>${icon("checkCircle")} Situação das avaliações</h3>${docs}${pres}
+      ${row("Notas publicadas pelos professores", p.released ? "" : "As notas ficam oficiais depois que todos concluírem e publicarem.", p.released ? tag("PUBLISHED", "Publicadas") : tag("DRAFT", "Ainda não publicadas"))}
+      ${row("Nota final consolidada", p.consolidated ? "" : "Publicada pelo administrador.", p.consolidated ? tag("PUBLISHED", "Publicada") : tag("DRAFT", "Aguardando publicação"))}</div>`;
   },
 
   calculation(c) {
@@ -434,4 +446,54 @@ const Auditoria = {
       ${before !== undefined || after !== undefined ? `<div class="grid cols-2" style="margin-top:14px">${box("Antes", before)}${box("Depois", after)}</div>` : ""}
       ${Object.keys(rest).some(k => k !== "justification") ? `<div style="margin-top:14px">${box("Outros dados", rest)}</div>` : ""}`);
   }
+};
+
+// ============ ALUNO: AVALIAÇÕES POR PROFESSOR (Notas e feedback · Meu desempenho) ============
+// Os dados vêm de /api/student/evaluations: cada avaliação aparece assim que o professor a conclui.
+const EVAL_STAGE = {
+  documents: { AWAITING_SUBMISSION: ["DRAFT", "Aguardando entrega"], AWAITING: ["SUBMITTED", "Entregue, aguardando correção"], IN_PROGRESS: ["IN_PROGRESS", "Em correção"], DONE: ["EVALUATED", "Corrigido"] },
+  presentation: { AWAITING_SUBMISSION: ["DRAFT", "Aguardando avaliação"], AWAITING: ["DRAFT", "Aguardando avaliação"], IN_PROGRESS: ["IN_PROGRESS", "Em avaliação"], DONE: ["EVALUATED", "Avaliada"] }
+};
+const EVAL_TEACHER = { PENDING: ["DRAFT", "Aguardando avaliação"], IN_PROGRESS: ["IN_PROGRESS", "Em andamento"], DONE: ["EVALUATED", "Concluída"] };
+const evalStage = (part, kind) => { const [c, l] = EVAL_STAGE[kind][part.stage]; return tag(c, l); };
+
+// Nota de cada professor numa parte (documentos do grupo ou apresentação do aluno), com critérios e comentário.
+function evalPart(part, kind) {
+  const title = kind === "documents" ? `${icon("file", "sm")} Documentos do grupo` : `${icon("presentation", "sm")} Minha apresentação (nota individual)`;
+  if (!part.total) return "";
+  const crit = (t) => t.criteria?.length ? `<ul class="crit-ul">${t.criteria.map(x => `<li><span>${esc(x.title)}${x.comment ? `<span class="cell-sub" style="display:block;white-space:pre-line">${esc(x.comment)}</span>` : ""}</span><span class="nowrap"><b>${num(x.score)}</b> / ${num(x.maxPoints)}</span></li>`).join("")}</ul>` : "";
+  return `<div class="ev-part"><div class="ev-head"><b>${title}</b>${evalStage(part, kind)}<span class="meta">${part.done} de ${part.total} professor(es) concluíram</span></div>
+    <div class="table-wrap"><table class="sheet tight"><thead><tr><th>Professor</th><th>Situação</th><th class="num">Nota (0 a 10)</th><th>Data</th></tr></thead><tbody>
+      ${part.teachers.map(t => `<tr><td><b>${esc(t.teacher)}</b></td><td>${tag(...EVAL_TEACHER[t.status])}</td>
+        <td class="num">${t.status === "DONE" ? `<b>${nota(t.grade)}</b>` : '<span class="muted">—</span>'}</td><td class="nowrap">${t.evaluatedAt ? fmtDay(t.evaluatedAt) : '<span class="muted">—</span>'}</td></tr>`).join("")}
+      <tr class="tg-avg"><td colspan="2">${kind === "documents" ? "Média do grupo nos documentos" : "Minha média individual"}${part.partial ? " (parcial)" : ""}</td><td class="num"><b>${nota(part.average)}</b></td><td></td></tr>
+    </tbody></table></div>
+    ${part.partial ? `<p class="help">Média parcial: conta só os professores que já concluíram. Quem ainda não avaliou não entra como zero.</p>` : ""}
+    ${part.teachers.filter(t => t.status === "DONE" && (t.comment || t.criteria?.length)).map(t => `<details class="fold" ${t.comment ? "open" : ""}><summary>Critérios e comentário de ${esc(t.teacher)}</summary>
+      ${crit(t)}${t.comment ? `<div class="tg-comment"><b>${kind === "documents" ? "Comentário" : "Observações"}:</b> ${esc(t.comment)}</div>` : ""}</details>`).join("")}</div>`;
+}
+
+function evalCard(x, { compact = false } = {}) {
+  const sub = x.submission?.submittedAt ? `entregue em ${fmtDay(x.submission.submittedAt)}` : x.activity.mode === "GROUP" ? "" : "";
+  return `<div class="grade-card">
+    <div class="gc-head"><div><div class="title">${esc(x.activity.title)}</div>
+      <div class="sub">${x.group ? `Grupo ${esc(x.group.name)}` : "Entrega individual"}${sub ? ` · ${sub}` : ""}</div></div>
+      <div class="ev-tags">${x.published ? tag("PUBLISHED", `Publicada em ${fmtDay(x.published.at)}`) : tag("DRAFT", "Ainda não publicada")}
+        ${x.consolidated ? tag("EVALUATED", `Nota final ${nota(x.consolidated.finalGrade)}`) : ""}</div></div>
+    ${compact ? "" : evalPart(x.documents, "documents")}${evalPart(x.presentation, "presentation")}
+    ${x.published ? `<div class="form-foot" style="justify-content:flex-end"><button class="btn sm ghost" onclick="StudentArea.gradeDetail('${x.published.resultId}')">Ver a nota publicada</button></div>` : ""}</div>`;
+}
+
+// Atualização automática das telas do aluno: ao voltar para a aba e a cada minuto, sem recarregar a página.
+const AutoRefresh = {
+  timer: null,
+  start(fn) {
+    this.stop();
+    this.fn = fn;
+    this.timer = setInterval(() => this.run(), 60000);
+    if (!this.bound) { document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") this.run(); }); this.bound = true; }
+  },
+  stop() { clearInterval(this.timer); this.timer = null; this.fn = null; },
+  // Não atualiza com janela aberta nem com a aba escondida (não atrapalha a leitura).
+  run() { if (this.fn && document.visibilityState === "visible" && !document.getElementById("modal-bg")) this.fn(); }
 };
