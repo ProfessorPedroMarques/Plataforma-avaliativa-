@@ -132,14 +132,19 @@ test("mudar a regra depois exige justificativa", async () => {
   assert.equal(await prisma.gradingRule.count(), 1);
 });
 
-test("antes da publicação o aluno vê o andamento, sem notas", async () => {
+test("antes da publicação o aluno vê as próprias avaliações concluídas, nunca as dos colegas nem a nota final", async () => {
   const r = await u.ana.get("/api/student/performance");
   const a = r.data.activities[0];
-  assert.equal(a.grades, null);
   assert.equal(a.consolidated, null);
   assert.deepEqual(a.history, []);
   assert.deepEqual(a.progress.presentation, { done: 2, total: 2, complete: true });
-  assert.ok(!/8[.,]38|8[.,]25|7[.,]75/.test(r.raw));
+  // As notas dela (9 e 7,75) aparecem assim que cada professor conclui.
+  assert.deepEqual(a.evaluations.presentation.teachers.map(t => t.grade), [9, 7.75]);
+  assert.equal(a.evaluations.presentation.average, 8.38);
+  // Bruno é do mesmo grupo: nenhuma nota ou observação da apresentação dele pode aparecer.
+  const raw = JSON.stringify(a.evaluations);
+  assert.ok(!raw.includes("para bruno") && !raw.includes(id.bruno));
+  assert.ok(raw.includes("Observação de paula para ana"));
 });
 
 test("a consolidação só é publicada depois das notas dos professores", async () => {

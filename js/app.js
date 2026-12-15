@@ -81,7 +81,8 @@ function toast(msg, type = "ok") {
   box.appendChild(t);
   setTimeout(() => t.remove(), 4000);
 }
-async function guard(fn) { try { await fn(); } catch (e) { toast(e.message || "Erro", "err"); } }
+// quiet: atualização automática em segundo plano não mostra aviso de erro.
+async function guard(fn, quiet) { try { await fn(); } catch (e) { if (!quiet) toast(e.message || "Erro", "err"); } }
 
 function openModal(title, html) {
   closeModal();
@@ -234,7 +235,7 @@ function renderChangePassword(forced) {
   });
 }
 
-function logout() { Auth.clear(); renderApp(); }
+function logout() { AutoRefresh.stop(); Auth.clear(); renderApp(); }
 
 const UI = {
   collapsed() { try { return localStorage.getItem("ui.sidebar") === "collapsed"; } catch { return false; } },
@@ -308,6 +309,7 @@ function mountTabs(area, items) {
 const StudentArea = {
   tab: "inicio",
   render() {
+    AutoRefresh.stop();
     const view = mountTabs(this, [
       { key: "inicio", label: "Início", icon: "home", section: "Aluno" },
       { key: "envios", label: "Enviar documentos", icon: "upload" },
@@ -315,8 +317,8 @@ const StudentArea = {
       { key: "notas", label: "Notas e feedback", icon: "award" }
     ]);
     if (this.tab === "envios") this.envios(view);
-    else if (this.tab === "desempenho") Desempenho.view(view);
-    else if (this.tab === "notas") this.notas(view);
+    else if (this.tab === "desempenho") { Desempenho.view(view); AutoRefresh.start(() => Desempenho.view(view, true)); }
+    else if (this.tab === "notas") { this.notas(view); AutoRefresh.start(() => this.notas(view, true)); }
     else this.inicio(view);
   },
   go(tab) { this.tab = tab; this.render(); },
@@ -324,16 +326,12 @@ const StudentArea = {
   // Início: projetos vinculados, pendências e últimos resultados
   async inicio(view) {
     await guard(async () => {
-      const [acts, grades] = await Promise.all([api.stActivities(), api.stGrades()]);
+      const [acts, grades, ev] = await Promise.all([api.stActivities(), api.stGrades(), api.stEvaluations()]);
       const pend = acts.filter(a => a.windowOpen && (!a.mySubmission || ["NOT_STARTED", "IN_PROGRESS", "RETURNED", "RESUBMITTED"].includes(a.mySubmission.status)));
-      const withGrade = grades.filter(g => g.grade10 !== null && g.grade10 !== undefined);
-      const media = withGrade.length ? withGrade.reduce((s, g) => s + g.grade10, 0) / withGrade.length : null;
-      const details = await Promise.all(grades.slice(0, 3).map(g => api.stGrade(g.resultId).catch(() => null)));
-      const feedbacks = details.filter(Boolean).flatMap(d => [
-        ...(d.documentFeedback ? [{ act: d.activity?.title, who: "Avaliação dos documentos", text: d.documentFeedback }] : []),
-        ...(d.documentNotes || []).map(n => ({ act: d.activity?.title, who: `Documentos · ${n.teacher}`, text: n.notes })),
-        ...(d.presentationNotes || []).map(n => ({ act: d.activity?.title, who: `Apresentação · ${n.teacher}`, text: n.notes }))
-      ]);
+      // Comentários das avaliações já concluídas, do mais recente para o mais antigo.
+      const feedbacks = ev.activities.flatMap(x => [["documents", "Documentos"], ["presentation", "Apresentação"]].flatMap(([k, label]) =>
+        x[k].teachers.filter(t => t.status === "DONE" && t.comment).map(t => ({ act: x.activity.title, who: `${label} · ${t.teacher}`, text: t.comment, at: t.evaluatedAt }))))
+        .sort((a, b) => new Date(b.at) - new Date(a.at));
       const subState = (a) => {
         if (a.mode === "GROUP" && !a.myGroup) return tag("DANGER", "Sem grupo");
         if (!a.mySubmission) return a.windowOpen ? tag("WARN", "Não enviado") : tag("DRAFT", "Não enviado");
@@ -344,7 +342,7 @@ const StudentArea = {
           ${stat("Projetos", acts.length)}
           ${stat("Envios pendentes", pend.length, pend.length ? "dentro do prazo" : "nada pendente", "t-yellow")}
           ${stat("Notas publicadas", grades.length, "", "t-blue")}
-          ${stat("Média por pontos (0 a 10)", media === null ? "—" : num(media), grades.length > 1 ? `média de ${grades.length} projetos` : "", "t-green")}
+          ${stat("Média geral individual", nota(ev.summary.individualAverage), ev.summary.individualCount ? `${ev.summary.individualCount} nota(s)${ev.summary.partial ? " · parcial" : ""}` : "aguardando avaliações", "t-green")}
         </div>
         <div style="margin-top:16px">${alertBox("info", 'A nota final de cada atividade, com o cálculo completo, fica em <a href="#" onclick="StudentArea.go(\'desempenho\');return false">Meu desempenho</a>.')}</div>
         ${pend.length ? `<div style="margin-top:16px">${alertBox("warn", `<b>${pend.length} envio(s) pendente(s).</b> ${pend.map(a => `${esc(a.title)} (${prazo(a.dueDate)})`).join(" · ")}`)}</div>` : ""}
@@ -357,8 +355,8 @@ const StudentArea = {
               : emptyBox("Nenhum projeto disponível no momento.", "folder")}
           </div>
           <div class="card"><div class="card-head"><h3>${icon("message")} Últimos feedbacks</h3></div>
-            ${feedbacks.length ? feedbacks.slice(0, 4).map(f => `<div class="list-item"><div class="info"><div class="sub">${esc(f.act || "")} · ${esc(f.who)}</div><div style="margin-top:4px;font-size:14px">${esc(f.text)}</div></div></div>`).join("")
-              : emptyBox("Os comentários dos professores aparecem aqui quando as notas forem publicadas.", "message")}
+            ${feedbacks.length ? feedbacks.slice(0, 4).map(f => `<div class="list-item"><div class="info"><div class="sub">${esc(f.act || "")} · ${esc(f.who)} · ${fmtDay(f.at)}</div><div style="margin-top:4px;font-size:14px">${esc(f.text)}</div></div></div>`).join("")
+              : emptyBox("Os comentários dos professores aparecem aqui assim que concluírem a avaliação.", "message")}
           </div>
         </div>
         <div class="card"><div class="card-head"><h3>${icon("award")} Minhas notas por professor</h3>${grades.length ? `<button class="btn sm ghost" style="margin-left:auto" onclick="StudentArea.go('notas')">Ver todas as notas</button>` : ""}</div>
@@ -456,21 +454,22 @@ const StudentArea = {
     });
   },
 
-  // Notas, feedback e histórico de avaliações
-  async notas(view) {
+  // Notas e feedback: cada avaliação aparece assim que o professor a conclui (antes mesmo da publicação).
+  async notas(view, quiet) {
     await guard(async () => {
-      const grades = await api.stGrades();
-      view.innerHTML = pageHead("Notas e feedback", "Veja a nota que cada professor deu (documentos e apresentação) e a sua média por pontos de 0 a 10. A nota final consolidada fica em Meu desempenho.")
-        + (grades.length ? grades.map(g => `<div class="grade-card">
-              <div class="gc-head"><div><div class="title">${esc(g.activity?.title || "Avaliação")}</div>
-                <div class="sub">${g.group ? "Grupo " + esc(g.group.name) + " · " : ""}publicada em ${fmtDay(g.publishedAt)} ${pill(g.status)}</div></div>
-                <button class="btn sm ghost" onclick="StudentArea.gradeDetail('${g.resultId}')">Ver notas e comentários de cada professor</button></div>
-              ${teacherGradesTable(g)}${scoreBox(g)}</div>`).join("")
-          + `<div class="card"><div class="card-head"><h3>${icon("history")} Histórico de avaliações</h3></div><div class="table-wrap"><table class="sheet"><thead><tr><th>Atividade</th><th>Publicada em</th><th class="num">Documentos</th><th class="num">Apresentação</th><th class="num">Média geral (0 a 10)</th><th>Situação</th></tr></thead><tbody>
-            ${grades.map(g => `<tr><td>${esc(g.activity?.title || "—")}</td><td>${fmtDay(g.publishedAt)}</td><td class="num">${num(g.groupScore)}</td><td class="num">${num(g.presentationScore)}</td><td class="num"><b>${g.grade10 === null || g.grade10 === undefined ? "—" : num(g.grade10)}</b></td><td>${pill(g.status)}</td></tr>`).join("")}
-            </tbody></table></div></div>`
-          : emptyBox("Nenhuma nota publicada ainda. Assim que os professores publicarem, ela aparecerá aqui.", "award"));
-    });
+      const d = await api.stEvaluations();
+      const s = d.summary;
+      const any = d.activities.some(x => x.documents.done || x.presentation.done || x.documents.teachers.some(t => t.status !== "PENDING") || x.presentation.teachers.some(t => t.status !== "PENDING"));
+      view.innerHTML = pageHead("Notas e feedback", "A nota e o comentário de cada professor aparecem aqui assim que ele conclui a avaliação. Avaliação ainda não feita nunca conta como zero.")
+        + `<div class="grid cols-3">
+          ${stat("Média geral individual", nota(s.individualAverage), s.individualCount ? `${s.individualCount} nota(s) de apresentação${s.partial ? " · parcial" : ""}` : "nenhuma avaliação concluída", "t-green")}
+          ${stat("Média dos documentos do grupo", nota(s.documentsAverage), s.documentsCount ? `${s.documentsCount} nota(s) de professores` : "nenhuma correção concluída", "t-blue")}
+          ${stat("Avaliações aguardando professor", s.pending, s.pending ? "aparecem aqui quando concluídas" : "tudo avaliado", "t-yellow")}</div>
+        <p class="help">A média geral individual é a soma das notas que os professores deram à sua apresentação, dividida pela quantidade. A nota dos documentos é do grupo e não entra nela. A nota final de cada atividade aparece quando o administrador publicar, em Meu desempenho. <span class="muted">Atualizado às ${new Date(d.checkedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.</span></p>`
+        + (d.activities.length ? d.activities.map(x => evalCard(x)).join("")
+          : emptyBox("Nenhuma atividade com avaliação ainda.", "award"))
+        + (!any && d.activities.length ? `<p class="help">Nenhum professor concluiu uma avaliação sua ainda.</p>` : "");
+    }, quiet);
   },
 
   async gradeDetail(id) {

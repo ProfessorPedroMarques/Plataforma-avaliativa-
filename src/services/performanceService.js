@@ -8,6 +8,7 @@
 import prisma from "../config/database.js";
 import { teacherGrades, breakdown } from "./gradeService.js";
 import { consolidate, isPublished } from "./consolidationService.js";
+import { myEvaluations } from "./studentEvaluationService.js";
 import { toScale10 } from "../utils/rubricCalculation.js";
 
 const num = (v) => (v === null || v === undefined ? null : Number(v));
@@ -21,6 +22,7 @@ export async function myPerformance({ studentId, name, group }) {
   if (!group) return base;
 
   const { activities } = await consolidate({ groupId: group.id });
+  const evaluations = new Map((await myEvaluations({ studentId })).activities.map(x => [x.activity.id, x]));
   for (const { activity, groups: [g] } of activities) {
     const me = g?.students.find(s => s.id === studentId);
     if (!me) continue;
@@ -78,7 +80,7 @@ export async function myPerformance({ studentId, name, group }) {
       ...versions.map((v, i) => ({ at: v.publishedAt, event: i ? "Nota final atualizada" : "Nota final consolidada publicada", before: i ? num(versions[i - 1].students[0].finalGrade) : null, after: num(v.students[0].finalGrade) }))
     ].sort((a, b) => new Date(b.at) - new Date(a.at));
 
-    base.activities.push({ activity: { id: activity.id, title: activity.title }, progress, grades, consolidated, history: released || latest ? history : [] });
+    base.activities.push({ activity: { id: activity.id, title: activity.title }, progress, evaluations: evaluations.get(activity.id) || null, grades, consolidated, history: released || latest ? history : [] });
   }
   return base;
 }
